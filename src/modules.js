@@ -1,7 +1,7 @@
 import { natives } from './natives.js'
 
 // `import` in scripts: PaperScript compiles `import … from 'specifier'` into
-// calls to `load()`, which resolves the specifier against the URL of the
+// calls to `importModule()`, which resolves the specifier against the URL of the
 // importing code (the script's for its own imports), runs the module in the
 // script's scope and gives back its exports. A `.pjs` module is PaperScript,
 // with operator overloading, any other plain JavaScript, unless the import
@@ -13,18 +13,18 @@ import { natives } from './natives.js'
 const modules = new Map()
 
 // What `PaperScript.execute()` takes for code at `url`, in `scope`:
-export function getOptions(scope, url, isPaperScript, handlers) {
+export function getOptions(scope, url, isPaperScript, handlerNames) {
   return {
     url,
-    load: (specifier, importer, attributes) =>
-      load(scope, specifier, importer, attributes),
+    importModule: (specifier, importer, attributes) =>
+      importModule(scope, specifier, importer, attributes),
     evaluate: natives.evaluate,
-    handlers,
+    handlerNames,
     paperFeatures: isPaperScript ? undefined : { operatorOverloading: false }
   }
 }
 
-function load(scope, specifier, importer, attributes) {
+function importModule(scope, specifier, importer, attributes) {
   const fail = message => {
     throw new Error(`import '${specifier}': ${message}`)
   }
