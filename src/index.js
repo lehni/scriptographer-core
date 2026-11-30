@@ -212,7 +212,7 @@ Object.assign(natives, { drawOverlay })
 setupKeys()
 Object.assign(natives, { dispatchKey, hasKeyListeners })
 // What it reads a project's selection with, in one call, as it may be large:
-Object.assign(natives, { getSelectedKeys })
+Object.assign(natives, { getSelectedKeys, getSelectedSegments })
 // What it runs scripts with, sets up their `script` with, reads of it once
 // the script's work is done, and calls their handlers with:
 Object.assign(natives, {
@@ -231,4 +231,26 @@ function getSelectedKeys(project) {
       .map(item => item.key)
       .filter(key => Number.isFinite(key))
   )
+}
+
+// The selected segments of the project's paths, as [key, [[subpath, index],
+// …]] pairs: a compound path's own paths are its subpaths, in order, and have
+// its key.
+function getSelectedSegments(project) {
+  const selected = new Map()
+  for (const item of project.selectedItems) {
+    if (item.className !== 'Path') continue
+    const { parent } = item
+    const compound = parent?.className === 'CompoundPath' ? parent : null
+    const key = compound ? compound.key : item.key
+    if (!Number.isFinite(key)) continue
+    const subpath = compound ? item.index : 0
+    const segments = item.segments
+      .filter(segment => segment.selected)
+      .map(segment => [subpath, segment.index])
+    if (segments.length > 0) {
+      selected.set(key, [...(selected.get(key) ?? []), ...segments])
+    }
+  }
+  return JSON.stringify([...selected])
 }
