@@ -213,6 +213,8 @@ setupKeys()
 Object.assign(natives, { dispatchKey, hasKeyListeners })
 // What it reads a project's selection with, in one call, as it may be large:
 Object.assign(natives, { getSelectedKeys, getSelectedSegments })
+// What it previews items it has as JSON with, without adding them to a project:
+Object.assign(natives, { getOutlines })
 // What it runs scripts with, sets up their `script` with, reads of it once
 // the script's work is done, and calls their handlers with:
 Object.assign(natives, {
@@ -253,4 +255,28 @@ function getSelectedSegments(project) {
     }
   }
   return JSON.stringify([...selected])
+}
+
+// The outlines of the paths in `json`, a JSON list of Paper.js items, also of
+// those in compound paths and groups, in the coordinates of the items' JSON:
+// as JSON `[closed, [x, y, inX, inY, outX, outY, …]]` pairs, the segments'
+// points and their handles, absolute.
+function getOutlines(scope, json) {
+  const { Base, Path } = scope
+  const outlines = []
+  for (const item of JSON.parse(json).map(data => Base.importJSON(data))) {
+    const paths = item instanceof Path ? [item] : item.getItems({ class: Path })
+    for (const path of paths) {
+      const matrix = path.globalMatrix
+      const coordinates = path.segments.flatMap(
+        ({ point, handleIn, handleOut }) =>
+          [point, point.add(handleIn), point.add(handleOut)].flatMap(point => {
+            const { x, y } = matrix.transform(point)
+            return [x, y]
+          })
+      )
+      outlines.push([path.closed, coordinates])
+    }
+  }
+  return JSON.stringify(outlines)
 }
