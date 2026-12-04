@@ -15,7 +15,7 @@
 
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SendError, Sender, channel};
 use std::sync::{Arc, Mutex, Weak};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::message_port::{Ends, Message, message, receive};
 use crate::{Call, Engine, Error, HostFunction, Runtime, Setup, Stop, Value};
@@ -312,7 +312,6 @@ fn run<E: Engine>(start: Start, inbox: &Receiver<ToWorker>, outbox: &Arc<Outbox>
     if let Err(e) = runtime.eval(&source) {
         report(e.to_string());
     }
-    let clock = Instant::now();
     loop {
         let fonts = runtime.take_added_fonts();
         if !fonts.is_empty() {
@@ -334,7 +333,7 @@ fn run<E: Engine>(start: Start, inbox: &Receiver<ToWorker>, outbox: &Arc<Outbox>
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
         }
-        if let Err(e) = runtime.run_timers(clock.elapsed().as_secs_f64() * 1000.0) {
+        if let Err(e) = runtime.run_timers() {
             report(e.to_string());
         }
     }

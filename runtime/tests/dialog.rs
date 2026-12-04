@@ -228,10 +228,13 @@ fn palettes_report_and_take_what_the_user_does<E: Engine>() {
 
 fn what_the_script_changes_shows_in_the_palette<E: Engine>() {
     let mut runtime = Runtime::<E>::new().unwrap();
+    // Stepped time, from the start:
+    runtime.set_time(0.0);
     let scope = runtime.create_scope(400.0, 300.0).unwrap();
     runtime.execute(&scope, "var values = {}\nnew Palette('P', { size: { value: 1 } }, values)\nfunction onFrame() { values.size = 2 }").unwrap();
     assert_eq!(runtime.take_palettes().unwrap()[0]["components"][0]["value"], 1);
-    runtime.run_timers(20.0).unwrap();
+    runtime.set_time(20.0);
+    runtime.run_timers().unwrap();
     assert_eq!(runtime.take_palettes().unwrap()[0]["components"][0]["value"], 2);
 }
 

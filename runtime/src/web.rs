@@ -1,18 +1,11 @@
 //! What the browser's everyday APIs outside a browser (core's `src/encoding.js`, `crypto.js` and
 //! `global-scope.js`) need of the runtime: its clock, random bytes, and UTF-8.
 
-use std::time::Instant;
-
 use crate::{Call, Engine, Error, HostFunction, Value};
 
-/// The natives: `now()`, the milliseconds since the runtime started, and `random(length)`, that
+/// The natives: `now()`, the runtime's time ([`crate::Runtime::time`]), and `random(length)`, that
 /// many random bytes.
 pub(crate) fn natives<E: Engine>(engine: &mut E) -> Result<Vec<(&'static str, E::Handle)>, Error> {
-    let started = Instant::now();
-    engine.with_call(|call| {
-        call.host()?.borrow_mut().started = Some(started);
-        Ok(())
-    })?;
     let natives: [(&str, HostFunction<E::Handle>); 2] = [("now", now), ("random", random)];
     natives.into_iter().map(|(name, f)| Ok((name, engine.function(name, f)?))).collect()
 }
@@ -25,8 +18,7 @@ pub(crate) fn encoding<E: Engine>(engine: &mut E) -> Result<Vec<(&'static str, E
 }
 
 fn now<H>(call: &mut dyn Call<H>, _this: &Value<H>, _args: &[Value<H>]) -> Result<Value<H>, Error> {
-    let started = call.host()?.borrow().started.unwrap_or_else(Instant::now);
-    Ok(Value::Number(started.elapsed().as_secs_f64() * 1000.0))
+    Ok(Value::Number(call.host()?.borrow().clock.now()))
 }
 
 fn random<H: Clone>(call: &mut dyn Call<H>, _this: &Value<H>, args: &[Value<H>]) -> Result<Value<H>, Error> {

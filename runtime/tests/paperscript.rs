@@ -90,6 +90,8 @@ fn host_function_errors_are_thrown_in_scripts<E: Engine>() {
 
 fn intervals_run_when_due<E: Engine>() {
     let mut runtime = Runtime::<E>::new().unwrap();
+    // Stepped time, from the start:
+    runtime.set_time(0.0);
     let scope = runtime.create_scope(800.0, 600.0).unwrap();
     runtime
         .execute(
@@ -99,7 +101,8 @@ fn intervals_run_when_due<E: Engine>() {
         )
         .unwrap();
     for now in [5.0, 10.0, 15.0, 20.0, 45.0, 50.0, 100.0] {
-        runtime.run_timers(now).unwrap();
+        runtime.set_time(now);
+        runtime.run_timers().unwrap();
     }
     // Due at 10, 20 and 30; the one missed until 45 runs once, then the interval is cleared.
     assert_eq!(runtime.take_output(), ["1", "2", "3"]);
@@ -107,6 +110,8 @@ fn intervals_run_when_due<E: Engine>() {
 
 fn timeouts_run_once<E: Engine>() {
     let mut runtime = Runtime::<E>::new().unwrap();
+    // Stepped time, from the start:
+    runtime.set_time(0.0);
     let scope = runtime.create_scope(800.0, 600.0).unwrap();
     runtime
         .execute(
@@ -118,12 +123,15 @@ fn timeouts_run_once<E: Engine>() {
         )
         .unwrap();
     for now in [5.0, 10.0, 15.0, 50.0] {
-        runtime.run_timers(now).unwrap();
+        runtime.set_time(now);
+        runtime.run_timers().unwrap();
     }
     assert_eq!(runtime.take_output(), ["soon"], "the later one waits, even past its own delay from now");
     assert!(runtime.is_running());
-    runtime.run_timers(100.0).unwrap();
-    runtime.run_timers(200.0).unwrap();
+    runtime.set_time(100.0);
+    runtime.run_timers().unwrap();
+    runtime.set_time(200.0);
+    runtime.run_timers().unwrap();
     assert_eq!(runtime.take_output(), ["later"]);
     assert!(!runtime.is_running(), "nothing is left once the timeouts ran");
 }
@@ -132,6 +140,8 @@ fn timeouts_run_once<E: Engine>() {
 /// browsers.
 fn timers_take_arguments_and_delays_as_numbers<E: Engine>() {
     let mut runtime = Runtime::<E>::new().unwrap();
+    // Stepped time, from the start:
+    runtime.set_time(0.0);
     let scope = runtime.create_scope(800.0, 600.0).unwrap();
     runtime
         .execute(
@@ -140,16 +150,21 @@ fn timers_take_arguments_and_delays_as_numbers<E: Engine>() {
              var id = setInterval(word => { print(word); clearInterval(id) }, 100, 'tick')",
         )
         .unwrap();
-    runtime.run_timers(20.0).unwrap();
+    runtime.set_time(20.0);
+    runtime.run_timers().unwrap();
     assert!(runtime.take_output().is_empty(), "the string delay counts");
-    runtime.run_timers(50.0).unwrap();
-    runtime.run_timers(100.0).unwrap();
+    runtime.set_time(50.0);
+    runtime.run_timers().unwrap();
+    runtime.set_time(100.0);
+    runtime.run_timers().unwrap();
     assert_eq!(runtime.take_output(), ["3", "tick"]);
 }
 
 /// A timer that throws fails the turn, but the others due then still run, as in browsers.
 fn a_throwing_timer_keeps_the_others<E: Engine>() {
     let mut runtime = Runtime::<E>::new().unwrap();
+    // Stepped time, from the start:
+    runtime.set_time(0.0);
     let scope = runtime.create_scope(800.0, 600.0).unwrap();
     runtime
         .execute(
@@ -159,7 +174,8 @@ fn a_throwing_timer_keeps_the_others<E: Engine>() {
              requestAnimationFrame(function() { print('frame') })",
         )
         .unwrap();
-    assert!(runtime.run_timers(10.0).is_err(), "the turn fails");
+    runtime.set_time(10.0);
+    assert!(runtime.run_timers().is_err(), "the turn fails");
     assert_eq!(runtime.take_output(), ["second", "frame"]);
 }
 
@@ -167,14 +183,18 @@ fn a_throwing_timer_keeps_the_others<E: Engine>() {
 /// once for a frame callback. Paper.js's own frame after a script ran comes first.
 fn turns_come_when_timers_are_due<E: Engine>() {
     let mut runtime = Runtime::<E>::new().unwrap();
+    // Stepped time, from the start:
+    runtime.set_time(0.0);
     let scope = runtime.create_scope(800.0, 600.0).unwrap();
     assert_eq!(runtime.next_turn(), None, "nothing to wait for");
     runtime.execute(&scope, "setInterval(function() {}, 60000)").unwrap();
-    runtime.run_timers(100.0).unwrap();
+    runtime.set_time(100.0);
+    runtime.run_timers().unwrap();
     assert_eq!(runtime.next_turn(), Some(60000.0));
-    runtime.set_now(1000.0);
+    runtime.set_time(1000.0);
     runtime.execute(&scope, "setTimeout(function() { print('early') }, 500)").unwrap();
-    runtime.run_timers(1100.0).unwrap();
+    runtime.set_time(1100.0);
+    runtime.run_timers().unwrap();
     assert_eq!(runtime.next_turn(), Some(1500.0), "from when it was set");
     assert!(runtime.take_output().is_empty());
     runtime.execute(&scope, "requestAnimationFrame(function() {})").unwrap();
@@ -183,6 +203,8 @@ fn turns_come_when_timers_are_due<E: Engine>() {
 
 fn animation_frames_run_once_a_frame<E: Engine>() {
     let mut runtime = Runtime::<E>::new().unwrap();
+    // Stepped time, from the start:
+    runtime.set_time(0.0);
     let scope = runtime.create_scope(800.0, 600.0).unwrap();
     runtime
         .execute(
@@ -194,9 +216,11 @@ fn animation_frames_run_once_a_frame<E: Engine>() {
         )
         .unwrap();
     assert!(runtime.is_running(), "a frame is waiting");
-    runtime.run_timers(16.0).unwrap();
+    runtime.set_time(16.0);
+    runtime.run_timers().unwrap();
     assert_eq!(runtime.take_output(), ["frame 16"], "the one it asks for runs on the next frame");
-    runtime.run_timers(32.0).unwrap();
+    runtime.set_time(32.0);
+    runtime.run_timers().unwrap();
     assert_eq!(runtime.take_output(), ["frame 32"]);
     assert!(!runtime.is_running());
 }
@@ -246,13 +270,15 @@ fn scripts_await_at_the_top_level<E: Engine>() {
     let mut runtime = Runtime::<E>::new().unwrap();
     let scope = runtime.create_scope(800.0, 600.0).unwrap();
     runtime.execute(&scope, "const two = await Promise.resolve(2)\nconsole.log(two)\nfunction onStop() { console.log('stopped') }").unwrap();
-    runtime.run_timers(0.0).unwrap();
+    runtime.set_time(0.0);
+    runtime.run_timers().unwrap();
     assert!(runtime.call_handler("onStop").unwrap(), "its handlers, once it has finished");
     assert_eq!(runtime.take_output(), ["2", "stopped"]);
     let failure = runtime.execute(&scope, "await null\nthrow new Error('now')").unwrap_err();
     assert!(failure.to_string().contains("now"), "a failure before it returns is its error: {failure}");
     runtime.execute(&scope, "await new Promise(resolve => setTimeout(resolve, 0))\nthrow new Error('later')").unwrap();
-    let failure = runtime.run_timers(1.0).unwrap_err();
+    runtime.set_time(1.0);
+    let failure = runtime.run_timers().unwrap_err();
     assert!(failure.to_string().contains("later"), "a failure in a frame is the frame's error: {failure}");
 }
 
@@ -553,8 +579,10 @@ fn broadcast_channels_reach_the_others_of_their_name<E: Engine>(engine: &str) {
         .execute(&scope, &format!("const three = new BroadcastChannel('{name}')\nthree.onmessage = event => console.log('three', event.data)\nthree.postMessage('hi')\nthree.close()"))
         .unwrap();
     assert!(first.take_output().is_empty(), "on the receiver's turn");
-    first.run_timers(0.0).unwrap();
-    second.run_timers(0.0).unwrap();
+    first.set_time(0.0);
+    first.run_timers().unwrap();
+    second.set_time(0.0);
+    second.run_timers().unwrap();
     assert_eq!(first.take_output(), ["two {\"n\":1} true", "one \"hi\" true", "two \"hi\" true"]);
     assert!(second.take_output().is_empty(), "the one opened after the post gets nothing, nor the one closed");
     // A runtime without PaperScript, whose view would wait for a frame:
@@ -724,7 +752,7 @@ fn locks_are_shared_by_scripts<E: Engine>(name: &str) {
              }})"
         ))
         .unwrap();
-    first.run_timers(0.0).unwrap();
+    first.run_timers().unwrap();
     let mut second = Runtime::<E>::new().unwrap();
     second
         .eval(&format!(
@@ -734,13 +762,12 @@ fn locks_are_shared_by_scripts<E: Engine>(name: &str) {
                .then(([state]) => console.log('shared', state.held.filter(h => h.name === '{lock}-shared').length))"
         ))
         .unwrap();
-    second.run_timers(0.0).unwrap();
+    second.run_timers().unwrap();
     assert!(second.is_running(), "a request that waits keeps the script running");
     let started = std::time::Instant::now();
     while (first.is_running() || second.is_running()) && started.elapsed() < std::time::Duration::from_secs(5) {
-        let now = started.elapsed().as_secs_f64() * 1000.0;
-        first.run_timers(now).unwrap();
-        second.run_timers(now).unwrap();
+        first.run_timers().unwrap();
+        second.run_timers().unwrap();
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     assert_eq!(first.take_output(), ["first exclusive true", "first done"]);
@@ -748,13 +775,13 @@ fn locks_are_shared_by_scripts<E: Engine>(name: &str) {
     // A script that ends lets go of what it holds:
     let mut holder = Runtime::<E>::new().unwrap();
     holder.eval(&format!("navigator.locks.request('{lock}-kept', () => new Promise(() => {{}}))")).unwrap();
-    holder.run_timers(0.0).unwrap();
+    holder.run_timers().unwrap();
     second.eval(&format!("navigator.locks.request('{lock}-kept', () => console.log('freed'))")).unwrap();
-    second.run_timers(0.0).unwrap();
+    second.run_timers().unwrap();
     assert!(second.take_output().is_empty());
     drop(holder);
-    second.run_timers(0.0).unwrap();
-    second.run_timers(0.0).unwrap();
+    second.run_timers().unwrap();
+    second.run_timers().unwrap();
     assert_eq!(second.take_output(), ["freed"]);
 }
 
@@ -909,7 +936,7 @@ fn settle<E: Engine>(runtime: &mut Runtime<E>) {
     let start = std::time::Instant::now();
     while runtime.is_running() && start.elapsed() < std::time::Duration::from_secs(2) {
         std::thread::sleep(std::time::Duration::from_millis(5));
-        runtime.run_timers(start.elapsed().as_secs_f64() * 1000.0).unwrap();
+        runtime.run_timers().unwrap();
     }
 }
 
@@ -976,7 +1003,7 @@ fn fetched_bodies_stream_as_they_arrive<E: Engine>() {
     let started = std::time::Instant::now();
     let mut output = Vec::new();
     while output.len() < 4 && started.elapsed() < std::time::Duration::from_secs(10) {
-        runtime.run_timers(started.elapsed().as_secs_f64() * 1000.0).unwrap();
+        runtime.run_timers().unwrap();
         let new = runtime.take_output();
         if new.iter().any(|line| line == "part one") {
             go.send(()).unwrap();
@@ -1020,7 +1047,7 @@ fn xml_http_requests_report_progress_as_bodies_arrive<E: Engine>() {
     let started = std::time::Instant::now();
     let mut output = Vec::new();
     while !output.iter().any(|line: &String| line.starts_with("load")) && started.elapsed() < std::time::Duration::from_secs(10) {
-        runtime.run_timers(started.elapsed().as_secs_f64() * 1000.0).unwrap();
+        runtime.run_timers().unwrap();
         let new = runtime.take_output();
         if new.iter().any(|line| line.ends_with(" one")) {
             go.send(()).unwrap();
@@ -1075,7 +1102,7 @@ fn xml_http_requests_end_when_their_bodies_fail<E: Engine>() {
     let started = std::time::Instant::now();
     let mut output = Vec::new();
     while !output.iter().any(|line: &String| line == "dropped loadend") && started.elapsed() < std::time::Duration::from_secs(10) {
-        runtime.run_timers(started.elapsed().as_secs_f64() * 1000.0).unwrap();
+        runtime.run_timers().unwrap();
         output.extend(runtime.take_output());
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
@@ -2213,7 +2240,7 @@ fn web_sockets_talk<E: Engine>() {
     runtime.execute(&scope, &source).unwrap();
     let started = std::time::Instant::now();
     while runtime.is_running() && started.elapsed() < std::time::Duration::from_secs(5) {
-        runtime.run_timers(started.elapsed().as_secs_f64() * 1000.0).unwrap();
+        runtime.run_timers().unwrap();
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     assert_eq!(runtime.take_output(), ["true true", "open 1", "message hello true", "message 1,2,3 true", "close 4001 done true 3 true"]);
@@ -2264,7 +2291,7 @@ fn event_sources_read_streams_and_reconnect<E: Engine>() {
         .unwrap();
     let started = std::time::Instant::now();
     while runtime.is_running() && started.elapsed() < std::time::Duration::from_secs(5) {
-        runtime.run_timers(started.elapsed().as_secs_f64() * 1000.0).unwrap();
+        runtime.run_timers().unwrap();
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     assert_eq!(
@@ -2341,7 +2368,7 @@ fn web_sockets_that_cant_connect_close<E: Engine>() {
     runtime.execute(&scope, &source).unwrap();
     let started = std::time::Instant::now();
     while runtime.is_running() && started.elapsed() < std::time::Duration::from_secs(5) {
-        runtime.run_timers(started.elapsed().as_secs_f64() * 1000.0).unwrap();
+        runtime.run_timers().unwrap();
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     let output = runtime.take_output();
@@ -2356,7 +2383,7 @@ fn web_sockets_that_cant_connect_close<E: Engine>() {
 fn run_until_done<E: Engine>(runtime: &mut Runtime<E>) {
     let started = std::time::Instant::now();
     while runtime.is_running() && started.elapsed() < std::time::Duration::from_secs(30) {
-        runtime.run_timers(started.elapsed().as_secs_f64() * 1000.0).unwrap();
+        runtime.run_timers().unwrap();
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
@@ -2475,7 +2502,7 @@ fn endless_workers_stop_with_their_script() {
     let start = std::time::Instant::now();
     while !dropped.exists() && start.elapsed() < std::time::Duration::from_secs(10) {
         std::thread::sleep(std::time::Duration::from_millis(10));
-        let _ = runtime.run_timers(start.elapsed().as_secs_f64() * 1000.0);
+        let _ = runtime.run_timers();
     }
     assert!(dropped.exists(), "the worker counts");
     drop(runtime);
@@ -2500,7 +2527,8 @@ fn messages_transfer_buffers<E: Engine>() {
              console.log('sent', bytes.byteLength, thrown(() => port1.postMessage(1, [{}])), thrown(() => port1.postMessage(1, [bytes, bytes])))",
         )
         .unwrap();
-    runtime.run_timers(0.0).unwrap();
+    runtime.set_time(0.0);
+    runtime.run_timers().unwrap();
     assert_eq!(runtime.take_output(), ["sent 0 DataCloneError DataCloneError", "got 3 1,2,3"]);
 }
 

@@ -59,7 +59,7 @@ pub fn run(prelude: &str, testharness: &str, source: &str, file: &Path, storage:
     }
     let mut done = false;
     while !done && error.is_none() && started.elapsed() < timeout {
-        if let Err(e) = runtime.run_timers(started.elapsed().as_secs_f64() * 1000.0) {
+        if let Err(e) = runtime.run_timers() {
             error = Some(e.to_string());
         }
         for line in runtime.take_output() {

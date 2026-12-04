@@ -124,13 +124,43 @@ pub enum Error {
     Dom(&'static str, String),
 }
 
+/// The runtime's clock, in milliseconds since it was created, or the time a host or test set it to
+/// ([`Runtime::set_time`]).
+struct Clock {
+    #[cfg(not(target_arch = "wasm32"))]
+    origin: std::time::Instant,
+    #[cfg(target_arch = "wasm32")]
+    origin: f64,
+    set: Option<f64>,
+}
+
+impl Default for Clock {
+    fn default() -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
+        let origin = std::time::Instant::now();
+        #[cfg(target_arch = "wasm32")]
+        let origin = js_sys::Date::now();
+        Self { origin, set: None }
+    }
+}
+
+impl Clock {
+    fn now(&self) -> f64 {
+        #[cfg(not(target_arch = "wasm32"))]
+        let elapsed = || self.origin.elapsed().as_secs_f64() * 1000.0;
+        #[cfg(target_arch = "wasm32")]
+        let elapsed = || js_sys::Date::now() - self.origin;
+        self.set.unwrap_or_else(elapsed)
+    }
+}
+
 /// The state behind the host functions of one runtime.
 pub struct Host<H> {
     /// Lines printed with `console.log`, kept until [`Runtime::take_output`] ([`Host::print`]).
     output: std::collections::VecDeque<String>,
     next_interval_id: u32,
-    /// The time of the last [`Runtime::run_timers`], in milliseconds.
-    now: f64,
+    /// The clock timers count by, which `performance.now()` reads outside a browser.
+    clock: Clock,
     /// The timers of `setInterval` and `setTimeout`.
     intervals: Vec<Interval<H>>,
     /// The callbacks `requestAnimationFrame()` asked to run on the next frame, by id.
@@ -154,9 +184,6 @@ pub struct Host<H> {
     /// them.
     #[cfg(not(target_arch = "wasm32"))]
     private_directory: Option<std::path::PathBuf>,
-    /// When the runtime started, for `performance.now()` outside a browser.
-    #[cfg(not(target_arch = "wasm32"))]
-    started: Option<std::time::Instant>,
     /// The requests of `fetch()` outside a browser, out.
     #[cfg(not(target_arch = "wasm32"))]
     fetches: Vec<fetch::Pending<H>>,
@@ -271,7 +298,7 @@ impl<H> Default for Host<H> {
         Self {
             output: std::collections::VecDeque::new(),
             next_interval_id: 0,
-            now: 0.0,
+            clock: Clock::default(),
             intervals: Vec::new(),
             frames: Vec::new(),
             bridge: None,
@@ -285,8 +312,6 @@ impl<H> Default for Host<H> {
             #[cfg(not(target_arch = "wasm32"))]
             private_directory: None,
             #[cfg(not(target_arch = "wasm32"))]
-            #[cfg(not(target_arch = "wasm32"))]
-            started: None,
             #[cfg(not(target_arch = "wasm32"))]
             fetches: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -532,21 +557,27 @@ impl<E: Engine> Runtime<E> {
         Ok(paths.into_iter().map(|(closed, coordinates)| path(closed, &coordinates)).collect())
     }
 
-    /// Sets the time, in milliseconds since the runtime was created, that the timers set from now on
-    /// count from: a timer set in a click counts from the click, not from the last frame.
-    pub fn set_now(&mut self, now: f64) {
-        self.host.borrow_mut().now = now;
+    /// The runtime's time: milliseconds since it was created, by its clock, which timers count by
+    /// and `performance.now()` reads.
+    pub fn time(&self) -> f64 {
+        self.host.borrow().clock.now()
     }
 
-    /// Runs the `setInterval` and `setTimeout` callbacks that are due at `now`, in milliseconds
-    /// since the runtime was created, then those `requestAnimationFrame()` asked for, with `now`.
-    /// The host calls this at most once per frame, once [`Runtime::next_turn`] is due, so no
-    /// interval runs more often than that.
-    pub fn run_timers(&mut self, now: f64) -> Result<(), Error> {
+    /// Sets the runtime's clock to `time` and stops it there, for a host or a test that steps time
+    /// itself: the timers and `performance.now()` go by it from now on.
+    pub fn set_time(&mut self, time: f64) {
+        self.host.borrow_mut().clock.set = Some(time);
+    }
+
+    /// Runs the `setInterval` and `setTimeout` callbacks that are due by the runtime's clock, then
+    /// those `requestAnimationFrame()` asked for, with its time. The host calls this at most once
+    /// per frame, once [`Runtime::next_turn`] is due, so no interval runs more often than that.
+    pub fn run_timers(&mut self) -> Result<(), Error> {
         let mut due = Vec::new();
+        let now;
         {
             let mut host = self.host.borrow_mut();
-            host.now = now;
+            now = host.clock.now();
             if let Err(e) = host.local_storage.write(Some(now)) {
                 host.print(e);
             }
@@ -622,7 +653,7 @@ impl<E: Engine> Runtime<E> {
             || !host.channels.is_empty()
             || !host.event_sources.is_empty()
             || host.locks.is_waiting();
-        if polls { Some(host.now) } else { host.intervals.iter().map(|i| i.due).reduce(f64::min) }
+        if polls { Some(host.clock.now()) } else { host.intervals.iter().map(|i| i.due).reduce(f64::min) }
     }
 
     /// Sets the current styles of `scope`'s project, `project.currentStyle` and
@@ -1092,7 +1123,8 @@ pub(crate) fn set_timer<H: Clone>(call: &mut dyn Call<H>, args: &[Value<H>], rep
     let mut host = host.borrow_mut();
     let id = host.next_interval_id.wrapping_add(1);
     host.next_interval_id = id;
-    let due = host.now + delay;
+    // From now, not from the frame's start: a timer set late in a long turn still waits its delay.
+    let due = host.clock.now() + delay;
     host.intervals.push(Interval { id, callback: callback.clone(), args, delay, due, repeats });
     Ok(Value::Number(f64::from(id)))
 }
