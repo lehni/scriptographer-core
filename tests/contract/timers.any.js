@@ -48,11 +48,13 @@ async_test(t => {
 }, 'setInterval() repeats until clearInterval()')
 
 promise_test(async () => {
+  // From a turn of its own: a timeout set later in a long turn counts from the turn's start in
+  // the Rust runtime, which is its host's timer clock.
+  await new Promise(resolve => setTimeout(resolve, 0))
   const start = performance.now()
   await new Promise(resolve => setTimeout(resolve, 30))
-  // Hosts drive timers by their own clock, which may run a little apart from performance.now().
-  assert_greater_than_equal(performance.now() - start, 20)
-}, 'A timeout waits about its delay, by performance.now()')
+  assert_greater_than_equal(performance.now() - start, 25)
+}, 'A timeout waits its delay, by performance.now()')
 
 test(() => {
   assert_equals(typeof setTimeout(() => {}, 0), 'number')
