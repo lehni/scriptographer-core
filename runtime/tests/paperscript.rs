@@ -1342,7 +1342,7 @@ fn scripts_have_urls<E: Engine>() {
 
 /// A font of the repository's, as a host adds the fonts it has that aren't installed.
 fn add_font<E: Engine>(runtime: &mut Runtime<E>, file: &str) {
-    let bytes = std::fs::read(format!("{}/../../../assets/fonts/{file}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let bytes = std::fs::read(format!("{}/tests/fonts/{file}", env!("CARGO_MANIFEST_DIR"))).unwrap();
     assert!(runtime.add_font(std::sync::Arc::new(bytes)), "{file} is a font");
 }
 
@@ -2578,7 +2578,7 @@ fn closed_ports_and_terminated_workers_hear_no_more<E: Engine>() {
 fn font_faces_give_canvases_fonts_by_the_scripts_names<E: Engine>() {
     let mut runtime = Runtime::<E>::new().unwrap();
     let scope = runtime.create_scope(800.0, 600.0).unwrap();
-    let font = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets/fonts/SourceSerif4-Regular.ttf");
+    let font = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fonts/SourceSerif4-Regular.ttf");
     runtime
         .execute(
             &scope,
@@ -2619,7 +2619,7 @@ fn font_faces_give_canvases_fonts_by_the_scripts_names<E: Engine>() {
 fn fonts_scripts_add_are_the_hosts_to_take<E: Engine>() {
     let mut runtime = Runtime::<E>::new().unwrap();
     let scope = runtime.create_scope(800.0, 600.0).unwrap();
-    let font = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets/fonts/SourceSerif4-Regular.ttf");
+    let font = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fonts/SourceSerif4-Regular.ttf");
     runtime
         .execute(
             &scope,
@@ -2721,7 +2721,7 @@ fn workers_share_the_hosts_fonts<E: Engine>(name: &str) {
     let folder = std::env::temp_dir().join(format!("scriptographer-worker-fonts-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).unwrap();
-    let font = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets/fonts/Inter-Regular.ttf");
+    let font = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fonts/Inter-Regular.ttf");
     std::fs::write(
         folder.join("measure.js"),
         format!(
@@ -2780,7 +2780,7 @@ fn font_sets_match_the_families_of_a_font<E: Engine>() {
 fn canvas_text_is_placed_by_its_anchor<E: Engine>() {
     let mut runtime = Runtime::<E>::new().unwrap();
     let scope = runtime.create_scope(800.0, 600.0).unwrap();
-    let font = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets/fonts/SourceSerif4-Regular.ttf");
+    let font = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fonts/SourceSerif4-Regular.ttf");
     runtime
         .execute(
             &scope,

@@ -16,7 +16,7 @@
 //!
 //! What fails, by cause (2026-11-30: 7693 of 9325 pass, 7602 of the standard's 9195 and 91 of
 //! the 130 tentative ones), to come back to; most of it rarely matters to a script. `docs/gaps.md`
-//! (G6) sums it up:
+//! (G6) in VectorCraft sums it up:
 //!
 //! - Legacy encodings (about 1,400): `TextDecoder` and `TextDecoderStream` decode UTF-8 and
 //!   UTF-16 only, not the single-byte and East Asian encodings or `replacement`; and the IDL
@@ -95,7 +95,7 @@ struct Harness {
 
 #[test]
 fn web_platform_tests() {
-    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../corpus/wpt");
+    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../corpus/wpt");
     if !corpus.join("LICENSE.md").exists() {
         eprintln!("skipped: no WPT corpus (cargo xtask corpus --wpt)");
         return;
