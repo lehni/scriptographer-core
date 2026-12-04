@@ -27,4 +27,6 @@ cargo test --workspace         # the runtime's tests, in V8 and Boa
 cargo xtask corpus --wpt       # the web-platform-tests the `wpt` test runs, into corpus/ (pinned, sha256 verified)
 ```
 
+`tests/contract/` holds the contract tests every host runs, the runtime here (`cargo test -p scriptographer-runtime --test contract`, with Node) and Glyphs: see its README.
+
 `SCRIPTOGRAPHER_PAPER_JS=<file>` builds it with another `paper-hosted.js`, e.g. while Paper.js changes are being developed.

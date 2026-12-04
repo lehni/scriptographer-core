@@ -1,0 +1,3 @@
+# The contract tests (tests/contract/) this runtime fails, by file and title: see tests/contract.rs.
+modules.any.js: A module is loaded once
+modules.any.js: import() loads a module next to the script
