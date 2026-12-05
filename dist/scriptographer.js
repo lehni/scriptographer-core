@@ -9855,7 +9855,7 @@ ${value}\r
   Object.assign(natives, { drawOverlay });
   setupKeys();
   Object.assign(natives, { dispatchKey, hasKeyListeners });
-  Object.assign(natives, { getSelectedKeys, getSelectedSegments });
+  Object.assign(natives, { getSelection });
   Object.assign(natives, { getPaths });
   Object.assign(natives, {
     executeScript,
@@ -9865,29 +9865,25 @@ ${value}\r
     keepsAlive
   });
   Object.assign(natives, { formatError });
-  function getSelectedKeys(project) {
-    return JSON.stringify(
-      project.selectedItems.map((item) => item.key).filter((key) => Number.isFinite(key))
-    );
-  }
-  __name(getSelectedKeys, "getSelectedKeys");
-  function getSelectedSegments(project) {
-    const selected = /* @__PURE__ */ new Map();
+  function getSelection(project) {
+    const keys = [];
+    const segments = /* @__PURE__ */ new Map();
     for (const item of project.selectedItems) {
+      if (Number.isFinite(item.key)) keys.push(item.key);
       if (item.className !== "Path") continue;
       const { parent } = item;
       const compound = parent?.className === "CompoundPath" ? parent : null;
       const key = compound ? compound.key : item.key;
       if (!Number.isFinite(key)) continue;
       const subpath = compound ? item.index : 0;
-      const segments = item.segments.filter((segment) => segment.selected).map((segment) => [subpath, segment.index]);
-      if (segments.length > 0) {
-        selected.set(key, [...selected.get(key) ?? [], ...segments]);
+      const selected = item.segments.filter((segment) => segment.selected).map((segment) => [subpath, segment.index]);
+      if (selected.length > 0) {
+        segments.set(key, [...segments.get(key) ?? [], ...selected]);
       }
     }
-    return JSON.stringify([...selected]);
+    return JSON.stringify({ keys, segments: [...segments] });
   }
-  __name(getSelectedSegments, "getSelectedSegments");
+  __name(getSelection, "getSelection");
   function getPaths(scope, json) {
     const { Base, Path } = scope;
     const paths = [];

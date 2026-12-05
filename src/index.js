@@ -211,8 +211,8 @@ Object.assign(natives, { drawOverlay })
 // waits for them:
 setupKeys()
 Object.assign(natives, { dispatchKey, hasKeyListeners })
-// What it reads a project's selection with, in one call, as it may be large:
-Object.assign(natives, { getSelectedKeys, getSelectedSegments })
+// What it reads a project's selection with:
+Object.assign(natives, { getSelection })
 // What it previews items it has as JSON with, without adding them to a project:
 Object.assign(natives, { getPaths })
 // What it runs scripts with, sets up their `script` with, reads of it once
@@ -227,34 +227,29 @@ Object.assign(natives, {
 // What it writes the errors of the scripts' runs with, as the console does:
 Object.assign(natives, { formatError })
 
-function getSelectedKeys(project) {
-  return JSON.stringify(
-    project.selectedItems
-      .map(item => item.key)
-      .filter(key => Number.isFinite(key))
-  )
-}
-
-// The selected segments of the project's paths, as [key, [[subpath, index],
-// …]] pairs: a compound path's own paths are its subpaths, in order, and have
+// The selected items' keys, and the selected segments of their paths as
+// [key, [[subpath, index], …]] pairs, in one pass over the selection, as it may
+// be large: a compound path's own paths are its subpaths, in order, and have
 // its key.
-function getSelectedSegments(project) {
-  const selected = new Map()
+function getSelection(project) {
+  const keys = []
+  const segments = new Map()
   for (const item of project.selectedItems) {
+    if (Number.isFinite(item.key)) keys.push(item.key)
     if (item.className !== 'Path') continue
     const { parent } = item
     const compound = parent?.className === 'CompoundPath' ? parent : null
     const key = compound ? compound.key : item.key
     if (!Number.isFinite(key)) continue
     const subpath = compound ? item.index : 0
-    const segments = item.segments
+    const selected = item.segments
       .filter(segment => segment.selected)
       .map(segment => [subpath, segment.index])
-    if (segments.length > 0) {
-      selected.set(key, [...(selected.get(key) ?? []), ...segments])
+    if (selected.length > 0) {
+      segments.set(key, [...(segments.get(key) ?? []), ...selected])
     }
   }
-  return JSON.stringify([...selected])
+  return JSON.stringify({ keys, segments: [...segments] })
 }
 
 // The paths in `json`, a JSON list of Paper.js items, also those in compound
