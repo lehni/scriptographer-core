@@ -16,14 +16,17 @@ export function setupDocuments({ Project, Size }) {
     }
   })
 
+  // The new document comes to the front, as File › Open and File › New bring
+  // it, unless `activate: false` opens it behind the active one, as the option
+  // of Paper.js's `new Project()` does:
   Object.assign(Project, {
-    async open(file) {
-      return documents.open(getPath(file))
+    async open(file, { activate = true } = {}) {
+      return documents.open(getPath(file), activate)
     },
 
-    async create(size) {
+    async create(size, { activate = true } = {}) {
       const { width, height } = size ? new Size(size) : {}
-      return documents.create(width, height)
+      return documents.create(width, height, activate)
     }
   })
 
