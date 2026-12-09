@@ -12,6 +12,7 @@ import { CompressionStream, DecompressionStream } from './compression.js'
 import { createConsole } from './console.js'
 import { Crypto } from './crypto.js'
 import { setupDialog } from './dialog.js'
+import { setupDocuments } from './documents.js'
 import { applyEffect, watchEffects } from './effects.js'
 import { drawOverlay } from './overlay.js'
 import { DOMException } from './dom-exception.js'
@@ -205,6 +206,8 @@ inject(globalThis, { Palette })
 Object.assign(natives, { takePalettes, hasPalettes, handlePaletteEvent })
 // What it watches the scripts' effects with, and draws them with:
 Object.assign(natives, { watchEffects, applyEffect })
+// What it gives `Project` the app's documents with:
+Object.assign(natives, { setupDocuments })
 // What it draws the overlay of the items' draw handlers with:
 Object.assign(natives, { drawOverlay })
 // What it fires the keys typed on the canvas with, and asks whether a script

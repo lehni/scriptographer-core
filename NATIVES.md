@@ -59,6 +59,7 @@ By path; a relative path is from the script's folder.
 - `port.channel()`: two numbers. `port.post(number, message, ports, numbers, buffers)`, `port.start(number, receive)`, `port.close(number)`. A port sent in a transfer list moves to the realm that receives it, which numbers it with `makePort()`.
 - `worker.start(url, name, receive)`, `worker.post(number, data, ports, numbers, buffers)`, `worker.terminate(number)`, `worker.connect(url, name, port, onError)`, and in a worker `worker.self.postMessage(data, ports, numbers, buffers)`, `worker.self.close()`, `worker.self.importScripts(...paths)`. A worker runs a classic script on a thread of its own, in a realm with the same APIs and Paper.js, but no document; `receive` gets `{ type, data, ports }` or `{ type: 'error', message }`. A shared worker is one per URL and name for all scripts.
 - `effects.define(type, label, parametersJSON, interactive)`, `effects.forget(type)`: the effects a script defines (VectorCraft); `interactive` when the effect draws during the app's own interactions too, as the user drags or edits the object, and not only once they end.
+- `documents.*`, optional, for `setupDocuments()`: `getName(project)` (`null` for a project that is no document), `getPath(project)` (`null` while never saved), `isModified(project)`, `getExportFormats()` (JSON `[{ format, extensions, name }]`), `open(path)` and `create(width, height)` (the document's project, which the app adds to `paper.projects`; no size: the app's default), `save(project, path)`, `export(project, path, format)`, `show(project)` (to the front), `close(project)` (the app removes its project). Each may return a promise.
 - `dom()`, optional: a linkedom window.
 
 ## Canvas
@@ -91,6 +92,7 @@ Each `OffscreenCanvas`, `ImageBitmap`, `Path2D`, `CanvasGradient` and `CanvasPat
 - `formatError(error)`: an error's text with the scripts' stack frames, as the console writes it, for errors the app reports itself.
 - `setLocation(href)`, `setupWorker(name, isShared)` (gives what receives messages or connected ports), `makePort(number)`, `getBytes(blob)`, `getGeometryValues(object)`, `notifyRejections`.
 - `watchEffects(Effect)`, `applyEffect(scope, type, parameters, art, key)` (VectorCraft).
+- `setupDocuments(paper)`: `Project.open(file)`, `Project.create(size)`, `Project.exportFormats`, and each project's `file`, `name`, `modified`, `save(file)`, `export(file, { format })`, `show()` and `close({ discard })`, through `documents.*`.
 
 ## Clone
 
