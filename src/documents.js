@@ -9,12 +9,6 @@ import { LocalFile } from './local-file.js'
 export function setupDocuments({ Project, Size }) {
   const { documents } = natives
 
-  const checkDocument = project => {
-    if (!project.name) {
-      throw new TypeError('Invalid project: not a document of the app.')
-    }
-  }
-
   Object.defineProperties(Project, {
     exportFormats: {
       get: () => JSON.parse(documents.getExportFormats()),
@@ -98,6 +92,13 @@ export function setupDocuments({ Project, Size }) {
       }
     }
   })
+}
+
+// Projects of a script's own have no name, as they're no document of the app:
+export function checkDocument(project) {
+  if (!project.name) {
+    throw new TypeError('Invalid project: not a document of the app.')
+  }
 }
 
 // The path of a `LocalFile`, a file handle, or a path, relative to the script's

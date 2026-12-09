@@ -60,6 +60,7 @@ By path; a relative path is from the script's folder.
 - `worker.start(url, name, receive)`, `worker.post(number, data, ports, numbers, buffers)`, `worker.terminate(number)`, `worker.connect(url, name, port, onError)`, and in a worker `worker.self.postMessage(data, ports, numbers, buffers)`, `worker.self.close()`, `worker.self.importScripts(...paths)`. A worker runs a classic script on a thread of its own, in a realm with the same APIs and Paper.js, but no document; `receive` gets `{ type, data, ports }` or `{ type: 'error', message }`. A shared worker is one per URL and name for all scripts.
 - `effects.define(type, label, parametersJSON, interactive)`, `effects.forget(type)`: the effects a script defines (VectorCraft); `interactive` when the effect draws during the app's own interactions too, as the user drags or edits the object, and not only once they end.
 - `documents.*`, optional, for `setupDocuments()`: `getName(project)` (`null` for a project that is no document), `getPath(project)` (`null` while never saved), `isModified(project)`, `getExportFormats()` (JSON `[{ format, extensions, name }]`), `open(path)` and `create(width, height)` (the document's project, which the app adds to `paper.projects`; no size: the app's default), `save(project, path)`, `export(project, path, format)`, `show(project)` (to the front), `close(project)` (the app removes its project). Each may return a promise.
+- `artboards.*`, optional, for `setupArtboards()`, keyed by the artboard's id, a string or number the app keeps for it: `get(project)` (JSON `[{ id, name, bounds: { x, y, width, height }, locked }]` in the app's order, in project coordinates), `getActive(project)` and `setActive(project, id)`, `set(project, id, json)` (JSON `{ name }` or `{ bounds }`; `''` gives the app's default name), `add(project, json)` (JSON `{ name, bounds }`: the new artboard's id, added last), `remove(project, id)`. Sizes the app can't take throw its message.
 - `dom()`, optional: a linkedom window.
 
 ## Canvas
@@ -93,6 +94,7 @@ Each `OffscreenCanvas`, `ImageBitmap`, `Path2D`, `CanvasGradient` and `CanvasPat
 - `setLocation(href)`, `setupWorker(name, isShared)` (gives what receives messages or connected ports), `makePort(number)`, `getBytes(blob)`, `getGeometryValues(object)`, `notifyRejections`.
 - `watchEffects(Effect)`, `applyEffect(scope, type, parameters, art, key)` (VectorCraft).
 - `setupDocuments(paper)`: `Project.open(file)`, `Project.create(size)`, `Project.exportFormats`, and each project's `file`, `name`, `modified`, `save(file)`, `export(file, { format })`, `show()` and `close({ discard })`, through `documents.*`.
+- `setupArtboards(paper)`: each project's `artboards`, `activeArtboard` and `addArtboard({ bounds, name })`, and the artboards' `index`, `name`, `bounds`, `locked` and `remove()`, through `artboards.*`.
 
 ## Clone
 
