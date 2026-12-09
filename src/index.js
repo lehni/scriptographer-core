@@ -263,9 +263,9 @@ function getSelection(project) {
 // as JSON `[closed, [x, y, inX, inY, outX, outY, …]]` pairs, the segments'
 // points and their handles, absolute.
 function getPaths(scope, json) {
-  const { Base, Path } = scope
+  const { importJSON, Path } = scope
   const paths = []
-  for (const item of JSON.parse(json).map(data => Base.importJSON(data))) {
+  for (const item of JSON.parse(json).map(data => importJSON(data))) {
     const found = item instanceof Path ? [item] : item.getItems({ class: Path })
     for (const path of found) {
       const matrix = path.globalMatrix

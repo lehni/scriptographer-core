@@ -14,7 +14,7 @@ export function setScript(file, directory, preferences) {
       file: file ? new LocalFile(file) : null,
       directory: directory ? new LocalFile(directory) : null,
       keepAlive: false,
-      preferences: preferences ? paper.Base.importJSON(preferences) : {}
+      preferences: preferences ? paper.importJSON(preferences) : {}
     }
   })
 }
@@ -23,7 +23,7 @@ export function setScript(file, directory, preferences) {
 // work is done, or `null` without any.
 export function getPreferences() {
   const preferences = globalThis.script?.preferences
-  return preferences ? paper.Base.exportJSON(preferences) : null
+  return preferences ? paper.exportJSON(preferences) : null
 }
 
 // Whether the script keeps running when another one runs.

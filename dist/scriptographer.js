@@ -7195,12 +7195,12 @@ ${value}\r
   }
   __name(watchEffects, "watchEffects");
   function applyEffect(scope, type, parameters, art, key) {
-    const { Effect, EffectInstance, Base, project, settings } = scope;
+    const { Effect, EffectInstance, importJSON, project, settings } = scope;
     const { insertItems } = settings;
     settings.insertItems = false;
     try {
       const effect = Effect.get(type);
-      const input = Base.importJSON(art);
+      const input = importJSON(art);
       const instance = new EffectInstance({ type, parameters });
       const item = project.getItemByKey(key)?.clone();
       const output = effect?.onApply?.call(instance, { art: input, item }) ?? input;
@@ -8176,14 +8176,14 @@ ${value}\r
         file: file ? new LocalFile2(file) : null,
         directory: directory ? new LocalFile2(directory) : null,
         keepAlive: false,
-        preferences: preferences ? paper.Base.importJSON(preferences) : {}
+        preferences: preferences ? paper.importJSON(preferences) : {}
       }
     });
   }
   __name(setScript, "setScript");
   function getPreferences() {
     const preferences = globalThis.script?.preferences;
-    return preferences ? paper.Base.exportJSON(preferences) : null;
+    return preferences ? paper.exportJSON(preferences) : null;
   }
   __name(getPreferences, "getPreferences");
   function keepsAlive() {
@@ -10076,9 +10076,9 @@ ${value}\r
   }
   __name(getSelection, "getSelection");
   function getPaths(scope, json) {
-    const { Base, Path } = scope;
+    const { importJSON, Path } = scope;
     const paths = [];
-    for (const item of JSON.parse(json).map((data) => Base.importJSON(data))) {
+    for (const item of JSON.parse(json).map((data) => importJSON(data))) {
       const found = item instanceof Path ? [item] : item.getItems({ class: Path });
       for (const path of found) {
         const matrix = path.globalMatrix;
