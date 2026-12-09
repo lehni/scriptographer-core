@@ -7175,6 +7175,71 @@ ${value}\r
   }
   __name(setupArtboards, "setupArtboards");
 
+  // src/swatches.js
+  function setupSwatches({
+    Project,
+    SwatchDefinition,
+    PatternDefinition
+  }) {
+    const { swatches } = natives;
+    Object.defineProperties(Project.prototype, {
+      swatches: {
+        get() {
+          if (this.name) {
+            const definitionsByKey = new Map(
+              [...this.swatchDefinitions, ...this.patternDefinitions].map(
+                (definition) => [definition.key, definition]
+              )
+            );
+            return JSON.parse(swatches.getKeys(this)).map(
+              (key) => definitionsByKey.get(key)
+            );
+          } else {
+            return [];
+          }
+        },
+        configurable: true
+      }
+    });
+    Object.assign(Project.prototype, {
+      addSwatch(definition, { group = null, global: global2, spot } = {}) {
+        checkDocument(this);
+        if (definition.key != null) {
+          throw new Error(
+            `Unable to add '${definition.name}': it is a swatch already.`
+          );
+        }
+        if (definition instanceof SwatchDefinition) {
+          definition.global = global2 ?? definition.global;
+          definition.spot = spot ?? definition.spot;
+        }
+        swatches.add(this, definition, group);
+        return definition;
+      }
+    });
+    for (const { prototype } of [SwatchDefinition, PatternDefinition]) {
+      Object.defineProperties(prototype, {
+        group: {
+          get() {
+            return this.key != null ? swatches.getGroup(this.project, this.key) : null;
+          },
+          configurable: true
+        }
+      });
+      Object.assign(prototype, {
+        remove() {
+          if (this.key != null) {
+            this._unlink?.();
+            swatches.remove(this.project, this.key);
+          } else {
+            throw new Error(`Unable to remove '${this.name}': it is no swatch.`);
+          }
+        }
+      });
+    }
+  }
+  __name(setupSwatches, "setupSwatches");
+
   // src/effects.js
   function watchEffects(Effect) {
     const { add, remove: remove2 } = Effect;
@@ -10042,7 +10107,7 @@ ${value}\r
   Object.assign(natives, { takePalettes, hasPalettes, handlePaletteEvent });
   Object.assign(natives, { watchEffects, applyEffect });
   Object.assign(natives, { setupDocuments });
-  Object.assign(natives, { setupArtboards });
+  Object.assign(natives, { setupArtboards, setupSwatches });
   Object.assign(natives, { drawOverlay });
   setupKeys();
   Object.assign(natives, { dispatchKey, hasKeyListeners });

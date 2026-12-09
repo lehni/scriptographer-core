@@ -61,6 +61,7 @@ By path; a relative path is from the script's folder.
 - `effects.define(type, label, parametersJSON, interactive)`, `effects.forget(type)`: the effects a script defines (VectorCraft); `interactive` when the effect draws during the app's own interactions too, as the user drags or edits the object, and not only once they end.
 - `documents.*`, optional, for `setupDocuments()`: `getName(project)` (`null` for a project that is no document), `getPath(project)` (`null` while never saved), `isModified(project)`, `getExportFormats()` (JSON `[{ format, extensions, name }]`), `open(path)` and `create(width, height)` (the document's project, which the app adds to `paper.projects`; no size: the app's default), `save(project, path)`, `export(project, path, format)`, `show(project)` (to the front), `close(project)` (the app removes its project). Each may return a promise.
 - `artboards.*`, optional, for `setupArtboards()`, keyed by the artboard's id, a string or number the app keeps for it: `get(project)` (JSON `[{ id, name, bounds: { x, y, width, height }, locked }]` in the app's order, in project coordinates), `getActive(project)` and `setActive(project, id)`, `set(project, id, json)` (JSON `{ name }` or `{ bounds }`; `''` gives the app's default name), `add(project, json)` (JSON `{ name, bounds }`: the new artboard's id, added last), `remove(project, id)`. Sizes the app can't take throw its message.
+- `swatches.*`, optional, for `setupSwatches()`, keyed as the definitions of the project's host are (`swatch/<name>`, `pattern/<name>`): `getKeys(project)` (JSON, the document's swatches in the app's order), `getGroup(project, key)` (the name of the swatch's group, `null` outside one), `add(project, definition, group)` (makes the swatch or pattern definition a swatch of the document, in the group of that name unless `null`, made when missing, and sets its `key`), `remove(project, key)` (the art that uses it keeps its color). Swatches the app can't change throw its message.
 - `dom()`, optional: a linkedom window.
 
 ## Canvas
@@ -95,6 +96,7 @@ Each `OffscreenCanvas`, `ImageBitmap`, `Path2D`, `CanvasGradient` and `CanvasPat
 - `watchEffects(Effect)`, `applyEffect(scope, type, parameters, art, key)` (VectorCraft).
 - `setupDocuments(paper)`: `Project.open(file)`, `Project.create(size)`, `Project.exportFormats`, and each project's `file`, `name`, `modified`, `save(file)`, `export(file, { format })`, `show()` and `close({ discard })`, through `documents.*`.
 - `setupArtboards(paper)`: each project's `artboards`, `activeArtboard` and `addArtboard({ bounds, name })`, and the artboards' `index`, `name`, `bounds`, `locked` and `remove()`, through `artboards.*`.
+- `setupSwatches(paper)`: each project's `swatches` and `addSwatch(definition, { group, global, spot })`, and the swatch and pattern definitions' `group` and `remove()`, through `swatches.*`.
 
 ## Clone
 

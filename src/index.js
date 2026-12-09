@@ -13,6 +13,7 @@ import { createConsole } from './console.js'
 import { Crypto } from './crypto.js'
 import { setupDialog } from './dialog.js'
 import { setupArtboards } from './artboards.js'
+import { setupSwatches } from './swatches.js'
 import { setupDocuments } from './documents.js'
 import { applyEffect, watchEffects } from './effects.js'
 import { drawOverlay } from './overlay.js'
@@ -209,8 +210,8 @@ Object.assign(natives, { takePalettes, hasPalettes, handlePaletteEvent })
 Object.assign(natives, { watchEffects, applyEffect })
 // What it gives `Project` the app's documents with:
 Object.assign(natives, { setupDocuments })
-// What it gives the documents' projects their artboards with:
-Object.assign(natives, { setupArtboards })
+// What it gives the documents' projects their artboards and swatches with:
+Object.assign(natives, { setupArtboards, setupSwatches })
 // What it draws the overlay of the items' draw handlers with:
 Object.assign(natives, { drawOverlay })
 // What it fires the keys typed on the canvas with, and asks whether a script
