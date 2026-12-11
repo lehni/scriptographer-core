@@ -74,6 +74,33 @@ fn paperscript_operators_work_on_points<E: Engine>() {
     assert_eq!(runtime.take_output(), ["{ x: 11, y: 22 } { x: 20, y: 40 }"]);
 }
 
+/// Scriptographer 2.9's shape constructors make what Paper.js's factories make, with `new` or
+/// without; the forms that have none throw.
+fn scriptographer_2_9_shapes_still_work<E: Engine>() {
+    let mut runtime = Runtime::<E>::new().unwrap();
+    let scope = runtime.create_scope(800.0, 600.0).unwrap();
+    runtime
+        .execute(
+            &scope,
+            "const circle = new Path.Circle(new Point(100, 100), 50)\n\
+             const star = Path.Star(new Point(200, 200), 5, 10, 20)\n\
+             console.log(circle instanceof Path, circle.pathData === Path.circle(new Point(100, 100), 50).pathData,\n\
+                 star.pathData === Path.star(new Point(200, 200), 5, 10, 20).pathData, project.activeLayer.children.length)\n\
+             for (const make of [() => new Path.Circle(100, 100, 50), () => new Path.Spiral()]) {\n\
+                 try { make() } catch (e) { console.log(e.message) }\n\
+             }",
+        )
+        .unwrap();
+    assert_eq!(
+        runtime.take_output(),
+        [
+            "true true true 4",
+            "Unsupported arguments for Path.Circle(): pass them as Path.circle() takes them.",
+            "Unsupported shape: Path.Spiral(), which Paper.js has none of.",
+        ]
+    );
+}
+
 fn script_errors_are_returned<E: Engine>() {
     let mut runtime = Runtime::<E>::new().unwrap();
     let scope = runtime.create_scope(800.0, 600.0).unwrap();
@@ -2989,6 +3016,11 @@ macro_rules! engine_tests {
             #[test]
             fn paperscript_operators_work_on_points() {
                 super::paperscript_operators_work_on_points::<$engine>();
+            }
+
+            #[test]
+            fn scriptographer_2_9_shapes_still_work() {
+                super::scriptographer_2_9_shapes_still_work::<$engine>();
             }
 
             #[test]

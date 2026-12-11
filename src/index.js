@@ -15,6 +15,7 @@ import { setupDialog } from './dialog.js'
 import { setupArtboards } from './artboards.js'
 import { setupSwatches } from './swatches.js'
 import { setupDocuments } from './documents.js'
+import { setupShapes } from './shapes.js'
 import { applyEffect, watchEffects } from './effects.js'
 import { drawOverlay } from './overlay.js'
 import { DOMException } from './dom-exception.js'
@@ -203,6 +204,7 @@ if (!globalThis.DOMMatrix) {
   Object.assign(natives, { getGeometryValues })
 }
 setupDialog((globalThis.Dialog ??= {}))
+setupShapes(paper.Path)
 inject(globalThis, { Palette })
 // What the runtime reports of the palettes, and tells them:
 Object.assign(natives, { takePalettes, hasPalettes, handlePaletteEvent })
