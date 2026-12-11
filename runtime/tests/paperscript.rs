@@ -2,7 +2,7 @@
 
 //! The same tests for every engine, through [`Runtime`].
 
-use scriptographer_runtime::{Engine, Runtime, Setup};
+use scriptographer_runtime::{Engine, Modifiers, MouseEvent, Runtime, Setup};
 use serde_json::Value;
 
 fn runs_paperscript_with_console_and_paper_globals<E: Engine>() {
@@ -99,6 +99,17 @@ fn scriptographer_2_9_shapes_still_work<E: Engine>() {
             "Unsupported shape: Path.Spiral(), which Paper.js has none of.",
         ]
     );
+}
+
+/// Each run that sets tool handlers makes the scope's tool its own, so that clicks reach the
+/// handlers of the last run in a scope, as in a console that runs its snippets in one scope.
+fn the_last_run_has_the_tool<E: Engine>() {
+    let mut runtime = Runtime::<E>::new().unwrap();
+    let scope = runtime.create_scope(800.0, 600.0).unwrap();
+    runtime.execute(&scope, "function onMouseDown() { console.log('first') }").unwrap();
+    runtime.execute(&scope, "function onMouseDown() { console.log('second') }").unwrap();
+    runtime.mouse_event(&scope, MouseEvent::Down, (10.0, 10.0), Modifiers::default(), 0.0).unwrap();
+    assert_eq!(runtime.take_output(), ["second"]);
 }
 
 fn script_errors_are_returned<E: Engine>() {
@@ -3021,6 +3032,11 @@ macro_rules! engine_tests {
             #[test]
             fn scriptographer_2_9_shapes_still_work() {
                 super::scriptographer_2_9_shapes_still_work::<$engine>();
+            }
+
+            #[test]
+            fn the_last_run_has_the_tool() {
+                super::the_last_run_has_the_tool::<$engine>();
             }
 
             #[test]
