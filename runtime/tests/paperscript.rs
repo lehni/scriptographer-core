@@ -112,6 +112,18 @@ fn the_last_run_has_the_tool<E: Engine>() {
     assert_eq!(runtime.take_output(), ["second"]);
 }
 
+/// The tool's cursor is what the script last asked for, for the host to show.
+fn the_tool_asks_for_its_cursor<E: Engine>() {
+    let mut runtime = Runtime::<E>::new().unwrap();
+    let scope = runtime.create_scope(800.0, 600.0).unwrap();
+    runtime.execute(&scope, "function onMouseMove(event) { tool.cursor = event.point.x < 100 ? 'crosshair' : 'move' }").unwrap();
+    assert_eq!(runtime.tool_cursor(&scope).unwrap(), None, "the host's own, until the script asks");
+    runtime.mouse_event(&scope, MouseEvent::Move, (10.0, 10.0), Modifiers::default(), 0.0).unwrap();
+    assert_eq!(runtime.tool_cursor(&scope).unwrap().as_deref(), Some("crosshair"));
+    runtime.mouse_event(&scope, MouseEvent::Move, (200.0, 10.0), Modifiers::default(), 0.1).unwrap();
+    assert_eq!(runtime.tool_cursor(&scope).unwrap().as_deref(), Some("move"));
+}
+
 /// At the end of each unit of work, the project tells its `change` handlers whether the selection
 /// or the content changed, once.
 fn projects_tell_what_changed<E: Engine>() {
@@ -3159,6 +3171,11 @@ macro_rules! engine_tests {
             #[test]
             fn scriptographer_2_9_shapes_still_work() {
                 super::scriptographer_2_9_shapes_still_work::<$engine>();
+            }
+
+            #[test]
+            fn the_tool_asks_for_its_cursor() {
+                super::the_tool_asks_for_its_cursor::<$engine>();
             }
 
             #[test]

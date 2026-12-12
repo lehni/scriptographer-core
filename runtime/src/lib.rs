@@ -927,6 +927,21 @@ impl<E: Engine> Runtime<E> {
         })
     }
 
+    /// The cursor the tool of the script in `scope` asks for (`tool.cursor`), which the host shows
+    /// while the tool is active, asked after each unit of work: a name of NATIVES.md's set, or
+    /// `None` for the host's own.
+    pub fn tool_cursor(&mut self, scope: &Scope<E::Handle>) -> Result<Option<String>, Error> {
+        self.engine.with_call(|call| {
+            let Value::Js(tool) = call.get(&scope.0, "tool")? else {
+                return Ok(None);
+            };
+            Ok(match call.get(&tool, "cursor")? {
+                Value::String(cursor) => Some(cursor),
+                _ => None,
+            })
+        })
+    }
+
     /// Emits the `change` event of each project of `scope` whose selection or content changed
     /// since it was last emitted (Paper.js's `project.emitChange()`). The host calls it at the end
     /// of each unit of work, for the scopes whose projects the unit changed or the host wrote
