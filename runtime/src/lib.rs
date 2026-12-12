@@ -536,10 +536,14 @@ impl<E: Engine> Runtime<E> {
         } else {
             self.engine.with_call(|call| {
                 let is_true = |value| matches!(value, Value::Bool(true));
-                let project = object(call, &scope.0, "project")?;
+                // A scope whose project was removed, as its document closed, has none:
+                let has_draw_handlers = match call.get(&scope.0, "project")? {
+                    Value::Js(project) => is_true(method(call, &project, "hasDrawHandlers", &[])?),
+                    _ => false,
+                };
                 Ok(is_true(call_bundle(call, "keepsRunning", &[Value::Js(scope.0.clone())])?)
                     || is_true(call_bundle(call, "hasEffects", &[])?)
-                    || is_true(method(call, &project, "hasDrawHandlers", &[])?)
+                    || has_draw_handlers
                     || is_true(call_bundle(call, "hasKeyListeners", &[])?))
             })
         }

@@ -46,8 +46,8 @@ const handlerNames = [
   'onEditOptions'
 ]
 // What each script has of its own, by its scope: the handlers it exports, the
-// listeners of its `onFrame` and `onResize` on its view, by type, and how many
-// of its runs still await at the top level.
+// listeners of its `onFrame` and `onResize` by type, with the view they're on,
+// and how many of its runs still await at the top level.
 const scripts = new WeakMap()
 
 // Runs the script's PaperScript, at `url`, in its scope, and keeps the
@@ -94,12 +94,15 @@ function keepHandlers(scope, script, exported) {
     const handler = exported?.[name]
     if (handler) {
       view[name] = null
-      if (listeners[type]) view.off(type, listeners[type])
-      listeners[type] = function (event) {
+      if (listeners[type]) {
+        listeners[type].view.off(type, listeners[type].listener)
+      }
+      const listener = function (event) {
         scope.activate()
         return handler.call(this, event)
       }
-      view.on(type, listeners[type])
+      listeners[type] = { view, listener }
+      view.on(type, listener)
     }
   }
 }
@@ -116,15 +119,17 @@ export function callHandler(scope, name) {
 }
 
 // Whether the script in `scope` has work left of its own: a tool, `onFrame`
-// or `onResize`, palettes, timers, or a run that still awaits. Once it has
-// none, and nothing it opened through the realm is left, the app ends it.
+// or `onResize` on a view that's still there, palettes, timers, or a run that
+// still awaits. Once it has none, and nothing it opened through the realm is
+// left, the app ends it.
 export function keepsRunning(scope) {
   const script = scripts.get(scope)
   return (
     !!script && (
       script.awaiting > 0 ||
       scope.tools.length > 0 ||
-      Object.keys(script.listeners).length > 0 ||
+      // A view removed with its project has no project:
+      Object.values(script.listeners).some(({ view }) => view.project) ||
       hasPalettes(scope) ||
       hasTimers(scope)
     )
@@ -142,10 +147,10 @@ export function stopScript(scope) {
     clearTimers(scope)
     closePalettes(scope)
     for (const tool of [...scope.tools]) tool.remove()
-    for (const [type, listener] of Object.entries(
+    for (const [type, { view, listener }] of Object.entries(
       scripts.get(scope)?.listeners ?? {}
     )) {
-      scope.view.off(type, listener)
+      view.off(type, listener)
     }
     scripts.delete(scope)
     clearModules(scope)

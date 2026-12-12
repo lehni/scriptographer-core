@@ -8523,12 +8523,15 @@ ${value}\r
       const handler2 = exported?.[name];
       if (handler2) {
         view2[name] = null;
-        if (listeners[type]) view2.off(type, listeners[type]);
-        listeners[type] = function(event) {
+        if (listeners[type]) {
+          listeners[type].view.off(type, listeners[type].listener);
+        }
+        const listener = /* @__PURE__ */ __name(function(event) {
           scope.activate();
           return handler2.call(this, event);
-        };
-        view2.on(type, listeners[type]);
+        }, "listener");
+        listeners[type] = { view: view2, listener };
+        view2.on(type, listener);
       }
     }
   }
@@ -8545,7 +8548,8 @@ ${value}\r
   __name(callHandler, "callHandler");
   function keepsRunning(scope) {
     const script = scripts.get(scope);
-    return !!script && (script.awaiting > 0 || scope.tools.length > 0 || Object.keys(script.listeners).length > 0 || hasPalettes(scope) || hasTimers(scope));
+    return !!script && (script.awaiting > 0 || scope.tools.length > 0 || // A view removed with its project has no project:
+    Object.values(script.listeners).some(({ view: view2 }) => view2.project) || hasPalettes(scope) || hasTimers(scope));
   }
   __name(keepsRunning, "keepsRunning");
   function stopScript(scope) {
@@ -8555,10 +8559,10 @@ ${value}\r
       clearTimers(scope);
       closePalettes(scope);
       for (const tool of [...scope.tools]) tool.remove();
-      for (const [type, listener] of Object.entries(
+      for (const [type, { view: view2, listener }] of Object.entries(
         scripts.get(scope)?.listeners ?? {}
       )) {
-        scope.view.off(type, listener);
+        view2.off(type, listener);
       }
       scripts.delete(scope);
       clearModules(scope);

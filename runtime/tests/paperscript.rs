@@ -141,6 +141,20 @@ fn projects_tell_what_changed<E: Engine>() {
     assert_eq!(runtime.take_output(), ["true false"]);
 }
 
+/// A script's `onFrame` is its view's, which goes with its project, as when its document closes.
+fn on_frame_ends_with_its_project<E: Engine>() {
+    let mut runtime = Runtime::<E>::new().unwrap();
+    runtime.set_time(0.0);
+    let scope = runtime.create_scope(800.0, 600.0).unwrap();
+    runtime.execute(&scope, "function onFrame() {}\nfunction onResize() {}").unwrap();
+    assert!(runtime.keeps_running(&scope).unwrap());
+    runtime.execute(&scope, "project.remove()").unwrap();
+    // The frame the view asked for still runs:
+    runtime.set_time(20.0);
+    runtime.run_timers().unwrap();
+    assert!(!runtime.keeps_running(&scope).unwrap());
+}
+
 /// Stopping a script runs its `onStop` and ends what keeps it running: its tool, palettes, timers
 /// and `onFrame`.
 fn a_stopped_script_leaves_nothing_running<E: Engine>() {
@@ -3181,6 +3195,11 @@ macro_rules! engine_tests {
             #[test]
             fn projects_tell_what_changed() {
                 super::projects_tell_what_changed::<$engine>();
+            }
+
+            #[test]
+            fn on_frame_ends_with_its_project() {
+                super::on_frame_ends_with_its_project::<$engine>();
             }
 
             #[test]
