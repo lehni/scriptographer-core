@@ -28,7 +28,7 @@ Scripts run through the bundle's `executeScript(scope, source, url)`, with `url`
 - `encoding.encode(text)`: UTF-8. `encoding.decode(bytes, fatal)`: UTF-8 as browsers decode it, invalid sequences as U+FFFD, or `null` when `fatal`.
 - `ask(question)`, synchronous; it may return a Promise:
   - `{ type: 'alert' | 'confirm', title, message }`: `true` for OK, `false`/`null` otherwise.
-  - `{ type: 'prompt', title, components }`: the values by name, or `null`. See Components.
+  - `{ type: 'prompt', title, components }`: the values by name, or `null`. See Components; a prompt's groups give their components' values by name too, and it has no `canvas`, as no script runs while it shows.
   - `{ type: 'clipboardRead' }`: `{ text }`. `{ type: 'clipboardWrite', text }`.
   - `{ type: 'openFile' | 'openFiles' | 'saveFile' | 'chooseDirectory', path, filters }`: a path, paths, or `null`. `path` is where the picker starts, `filters` `[description, extensions]`, one without extensions showing all.
 
@@ -86,7 +86,7 @@ Each `OffscreenCanvas`, `ImageBitmap`, `Path2D`, `CanvasGradient` and `CanvasPat
 
 ## What the bundle gives the app
 
-- `takePalettes(scope)`: the palettes of the script in `scope` new or changed since the last call, `{ id, title, components }`. `hasPalettes(scope)`, which keeps a script running. `handlePaletteEvent(scope, id, 'change' | 'collapse' | 'click' | 'close', name, value)`, `'collapse'` with whether the user folded the group, `'resize'` with a canvas component's `{ width, height, pixelRatio }` once laid out, and `'pointer'` with `{ type: 'down' | 'move' | 'up', x, y, modifiers, count }` in it. `takeCanvas(scope, id, name)`: what a canvas component draws at its last size, as `drawOverlay()` gives it, taken after each resize and when its `revision` changes.
+- `takePalettes(scope)`: the palettes of the script in `scope` new or changed since the last call, `{ id, title, components }`. `hasPalettes(scope)`, which keeps a script running. `handlePaletteEvent(scope, id, 'change' | 'collapse' | 'click' | 'close', name, value)`, `'collapse'` with whether the user folded the group, `'resize'` with a canvas component's `{ width, height, pixelRatio }` once laid out, and `'pointer'` with `{ type: 'down' | 'move' | 'up', x, y, modifiers: { shift, control, alt, meta }, count }` in it. The app shows a fold and a value the user set, which clears `mixed`, without their being reported back. `takeCanvas(scope, id, name)`: what a canvas component draws at its last size, as `drawOverlay()` gives it, taken after each resize and when its `revision` changes.
 - `dispatchKey(type, init)`, `hasKeyListeners()`.
 - `getSelection(project)`: the selected items' keys and the selected segments of their paths, as JSON `{ keys, segments }`, where `segments` holds `[key, [[subpath, index], …]]` pairs; a compound path's own paths are its subpaths, in order.
 - `getPaths(scope, json)`: the paths in `json`, a JSON list of Paper.js items, also those in compound paths and groups, without adding them to a project: as JSON `[closed, [x, y, inX, inY, outX, outY, …]]` pairs, each segment's point and handles, absolute, in the items' coordinates.
