@@ -1,4 +1,9 @@
-import { getComponents, getValue } from './dialog.js'
+import {
+  findDefinition,
+  flattenComponents,
+  getComponents,
+  getValue
+} from './dialog.js'
 import { defineInterfaces } from './define.js'
 
 // Scriptographer's `Palette`: `new Palette(title, components, values)` is a
@@ -26,12 +31,14 @@ export class Palette {
     this.components = components
     this.values = values && typeof values === 'object' ? values : {}
     // `values` holds every component's value from the start:
-    for (const component of getComponents(components, this.values)) {
+    for (const component of flattenComponents(
+      getComponents(components, this.values)
+    )) {
       if (this.values[component.name] === undefined) {
         this.values[component.name] = getValue(component, component.value)
       }
     }
-    this.#defaults = getComponents(components)
+    this.#defaults = flattenComponents(getComponents(components))
     palettes.set(++lastId, { palette: this, scope: null, reported: '' })
   }
 
@@ -41,7 +48,7 @@ export class Palette {
       const value = getValue(component, component.value)
       this.values[component.name] = value
       // Handlers read a component's value from its definition:
-      this.components[component.name].value = value
+      findDefinition(this.components, component.name).value = value
     }
   }
 }
@@ -86,18 +93,19 @@ export function closePalettes(scope) {
 }
 
 // What the user did in palette `id` of the script in `scope`: `change` a
-// component's value, `click` a button or menu entry, or `close` it.
+// component's value, `collapse` a group or open it, `click` a button or menu
+// entry, or `close` it.
 export function handlePaletteEvent(scope, id, type, name, value) {
   const entry = palettes.get(id)
   if (entry?.scope === scope) {
     const { palette } = entry
     scope.activate()
     const { components, values } = palette
-    const definition = components[name]
+    const definition = findDefinition(components, name)
     if (type === 'change') {
-      const component = getComponents(components, values).find(
-        component => component.name === name
-      )
+      const component = flattenComponents(
+        getComponents(components, values)
+      ).find(component => component.name === name)
       if (component) {
         value = getValue(component, value)
         values[name] = value
@@ -113,6 +121,9 @@ export function handlePaletteEvent(scope, id, type, name, value) {
         call(definition, 'onChange', value)
         call(palette, 'onChange', definition)
       }
+    } else if (type === 'collapse') {
+      definition.collapsed = value
+      entry.reported = JSON.stringify(getState(id, palette))
     } else if (type === 'click') {
       call(definition, 'onClick')
       call(definition, 'onSelect')

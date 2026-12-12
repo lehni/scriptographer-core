@@ -11,6 +11,8 @@ use crate::{Engine, Error, Runtime, Scope, Value, dialog};
 pub enum PaletteEvent {
     /// Changed a component's value.
     Change(String, Json),
+    /// Folded a group (`true`) or opened it.
+    Collapse(String, bool),
     /// Clicked a button, or picked a menu entry.
     Click(String),
     /// Closed the palette.
@@ -38,6 +40,7 @@ impl<E: Engine> Runtime<E> {
     pub fn palette_event(&mut self, scope: &Scope<E::Handle>, id: u64, event: PaletteEvent) -> Result<(), Error> {
         let (kind, name, value) = match event {
             PaletteEvent::Change(name, value) => ("change", name, value),
+            PaletteEvent::Collapse(name, collapsed) => ("collapse", name, Json::Bool(collapsed)),
             PaletteEvent::Click(name) => ("click", name, Json::Null),
             PaletteEvent::Close => ("close", String::new(), Json::Null),
         };

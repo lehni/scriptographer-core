@@ -30,7 +30,7 @@ export function setupDialog(Dialog) {
       const list = getComponents(components, values)
       return then(
         natives.ask({ type: 'prompt', title: String(title), components: list }),
-        answer => getValues(list, answer, values)
+        answer => getValues(flattenComponents(list), answer, values)
       )
     },
 
@@ -84,41 +84,69 @@ export function setupDialog(Dialog) {
 
 // The components as the app gets them: each definition as JSON with its
 // `name`, its `type` filled in where the script left it out, and its `value`
-// from `values` or the definition, a colour as CSS.
+// from `values` or the definition, a colour as CSS. A group has the components
+// in its `content` instead of a value, their values in the same `values`.
 export function getComponents(components, values) {
   return Object.keys(components).map(name => {
     const definition = components[name]
     // In the same order however the handlers changed the definition:
     const component = { name, ...toJSON(definition) }
     delete component.value
-    let value = values?.[name] !== undefined ? values[name] : definition.value
-    if (typeof value?.toCSS === 'function') {
-      value = value.toCSS(true)
-    }
-    component.value = toJSON(value)
-    component.type ??=
-      // As Scriptographer read it from the definition:
-      'options' in component
-        ? 'list'
-        : typeof definition.onClick === 'function'
-          ? 'button'
-          : typeof definition.onSelect === 'function'
-            ? 'menu-entry'
-            : typeof component.value === 'number'
-              ? 'number'
-              : typeof component.value === 'boolean'
-                ? 'boolean'
-                : 'string'
-    // A number with units has steppers unless it says otherwise:
-    if (
-      component.type === 'number' &&
-      typeof component.units === 'string' &&
-      component.units !== 'none'
-    ) {
-      component.steppers ??= true
+    if (isGroup(definition)) {
+      component.type = 'group'
+      component.content = getComponents(definition.content, values)
+    } else {
+      let value = values?.[name] !== undefined ? values[name] : definition.value
+      if (typeof value?.toCSS === 'function') {
+        value = value.toCSS(true)
+      }
+      component.value = toJSON(value)
+      component.type ??=
+        // As Scriptographer read it from the definition:
+        'options' in component
+          ? 'list'
+          : typeof definition.onClick === 'function'
+            ? 'button'
+            : typeof definition.onSelect === 'function'
+              ? 'menu-entry'
+              : typeof component.value === 'number'
+                ? 'number'
+                : typeof component.value === 'boolean'
+                  ? 'boolean'
+                  : 'string'
+      // A number with units has steppers unless it says otherwise:
+      if (
+        component.type === 'number' &&
+        typeof component.units === 'string' &&
+        component.units !== 'none'
+      ) {
+        component.steppers ??= true
+      }
     }
     return component
   })
+}
+
+// The components of `getComponents()` with those in groups, without the
+// groups: the ones with values.
+export function flattenComponents(list) {
+  return list.flatMap(component =>
+    component.type === 'group'
+      ? flattenComponents(component.content)
+      : [component]
+  )
+}
+
+// The definition of the component `name`, also in a group.
+export function findDefinition(components, name) {
+  for (const [key, definition] of Object.entries(components)) {
+    const found =
+      key === name
+        ? definition
+        : isGroup(definition) && findDefinition(definition.content, name)
+    if (found) return found
+  }
+  return null
 }
 
 // The script's value of `component`'s value from the app: a colour from CSS.
@@ -142,6 +170,15 @@ function getValues(list, answer, values) {
   } else {
     return null
   }
+}
+
+function isGroup(definition) {
+  return (
+    definition?.type === 'group' || (
+      definition?.type === undefined &&
+      typeof definition?.content === 'object'
+    )
+  )
 }
 
 function getTexts(args) {

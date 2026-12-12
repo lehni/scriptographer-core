@@ -5626,7 +5626,7 @@ ${stack}` : ""));
         const list = getComponents(components, values);
         return then(
           natives.ask({ type: "prompt", title: String(title), components: list }),
-          (answer) => getValues2(list, answer, values)
+          (answer) => getValues2(flattenComponents(list), answer, values)
         );
       },
       // A prompt with one colour: the colour picked, or `null`.
@@ -5675,20 +5675,39 @@ ${stack}` : ""));
       const definition = components[name];
       const component = { name, ...toJSON(definition) };
       delete component.value;
-      let value = values?.[name] !== void 0 ? values[name] : definition.value;
-      if (typeof value?.toCSS === "function") {
-        value = value.toCSS(true);
-      }
-      component.value = toJSON(value);
-      component.type ??= // As Scriptographer read it from the definition:
-      "options" in component ? "list" : typeof definition.onClick === "function" ? "button" : typeof definition.onSelect === "function" ? "menu-entry" : typeof component.value === "number" ? "number" : typeof component.value === "boolean" ? "boolean" : "string";
-      if (component.type === "number" && typeof component.units === "string" && component.units !== "none") {
-        component.steppers ??= true;
+      if (isGroup(definition)) {
+        component.type = "group";
+        component.content = getComponents(definition.content, values);
+      } else {
+        let value = values?.[name] !== void 0 ? values[name] : definition.value;
+        if (typeof value?.toCSS === "function") {
+          value = value.toCSS(true);
+        }
+        component.value = toJSON(value);
+        component.type ??= // As Scriptographer read it from the definition:
+        "options" in component ? "list" : typeof definition.onClick === "function" ? "button" : typeof definition.onSelect === "function" ? "menu-entry" : typeof component.value === "number" ? "number" : typeof component.value === "boolean" ? "boolean" : "string";
+        if (component.type === "number" && typeof component.units === "string" && component.units !== "none") {
+          component.steppers ??= true;
+        }
       }
       return component;
     });
   }
   __name(getComponents, "getComponents");
+  function flattenComponents(list) {
+    return list.flatMap(
+      (component) => component.type === "group" ? flattenComponents(component.content) : [component]
+    );
+  }
+  __name(flattenComponents, "flattenComponents");
+  function findDefinition(components, name) {
+    for (const [key, definition] of Object.entries(components)) {
+      const found = key === name ? definition : isGroup(definition) && findDefinition(definition.content, name);
+      if (found) return found;
+    }
+    return null;
+  }
+  __name(findDefinition, "findDefinition");
   function getValue(component, value) {
     return component.type === "color" && typeof value === "string" ? new paper.Color(value) : value;
   }
@@ -5707,6 +5726,10 @@ ${stack}` : ""));
     }
   }
   __name(getValues2, "getValues");
+  function isGroup(definition) {
+    return definition?.type === "group" || definition?.type === void 0 && typeof definition?.content === "object";
+  }
+  __name(isGroup, "isGroup");
   function getTexts(args) {
     const [title, message] = args.length > 1 ? args : [defaultTitle, args[0] ?? ""];
     return { title: String(title), message: String(message) };
@@ -8147,12 +8170,14 @@ ${value}\r
       this.title = String(title);
       this.components = components;
       this.values = values && typeof values === "object" ? values : {};
-      for (const component of getComponents(components, this.values)) {
+      for (const component of flattenComponents(
+        getComponents(components, this.values)
+      )) {
         if (this.values[component.name] === void 0) {
           this.values[component.name] = getValue(component, component.value);
         }
       }
-      this.#defaults = getComponents(components);
+      this.#defaults = flattenComponents(getComponents(components));
       palettes.set(++lastId, { palette: this, scope: null, reported: "" });
     }
     // Every component's value back to the one it was defined with.
@@ -8160,7 +8185,7 @@ ${value}\r
       for (const component of this.#defaults) {
         const value = getValue(component, component.value);
         this.values[component.name] = value;
-        this.components[component.name].value = value;
+        findDefinition(this.components, component.name).value = value;
       }
     }
   };
@@ -8205,11 +8230,11 @@ ${value}\r
       const { palette } = entry;
       scope.activate();
       const { components, values } = palette;
-      const definition = components[name];
+      const definition = findDefinition(components, name);
       if (type === "change") {
-        const component = getComponents(components, values).find(
-          (component2) => component2.name === name
-        );
+        const component = flattenComponents(
+          getComponents(components, values)
+        ).find((component2) => component2.name === name);
         if (component) {
           value = getValue(component, value);
           values[name] = value;
@@ -8220,6 +8245,9 @@ ${value}\r
           call(definition, "onChange", value);
           call(palette, "onChange", definition);
         }
+      } else if (type === "collapse") {
+        definition.collapsed = value;
+        entry.reported = JSON.stringify(getState2(id, palette));
       } else if (type === "click") {
         call(definition, "onClick");
         call(definition, "onSelect");

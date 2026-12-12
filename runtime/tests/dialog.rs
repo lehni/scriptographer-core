@@ -269,6 +269,41 @@ fn a_value_the_user_sets_is_no_longer_mixed<E: Engine>() {
     assert_eq!(runtime.take_palettes(&scope).unwrap()[0]["components"][0]["mixed"], true, "the script mixes it again");
 }
 
+fn groups_hold_components_in_rows_and_sections<E: Engine>() {
+    let mut runtime = Runtime::<E>::new().unwrap();
+    let scope = runtime.create_scope(400.0, 300.0).unwrap();
+    let script = "var values = { x: 1 }\n\
+        globalThis.palette = new Palette('Transform', {\n\
+            position: { type: 'group', title: 'Position', content: {\n\
+                row: { direction: 'row', content: {\n\
+                    x: { type: 'number', label: 'X', onChange: function(value) { console.log('x', value, values.x) } },\n\
+                    y: { type: 'number', label: 'Y', value: 2 }\n\
+                } }\n\
+            } }\n\
+        }, values)\n\
+        palette.components.position.content.row.content.y.onChange = function(value) { palette.reset() }";
+    runtime.execute(&scope, script).unwrap();
+    assert_eq!(
+        runtime.take_palettes(&scope).unwrap()[0]["components"],
+        json!([{"name": "position", "type": "group", "title": "Position", "content": [
+            {"name": "row", "type": "group", "direction": "row", "content": [
+                {"name": "x", "type": "number", "label": "X", "value": 1},
+                {"name": "y", "type": "number", "label": "Y", "value": 2}
+            ]}
+        ]}])
+    );
+    runtime.palette_event(&scope, 1, PaletteEvent::Change("x".into(), json!(5))).unwrap();
+    assert_eq!(runtime.take_output(), ["x 5 5"], "the values of grouped components are the palette's");
+    runtime.palette_event(&scope, 1, PaletteEvent::Collapse("position".into(), true)).unwrap();
+    assert!(runtime.take_palettes(&scope).unwrap().is_empty(), "the panel folded it already");
+    runtime.execute(&scope, "console.log(palette.components.position.collapsed)").unwrap();
+    assert_eq!(runtime.take_output(), ["true"]);
+    runtime.palette_event(&scope, 1, PaletteEvent::Change("y".into(), json!(3))).unwrap();
+    let position = &runtime.take_palettes(&scope).unwrap()[0]["components"][0];
+    assert_eq!(position["collapsed"], true, "it stays folded");
+    assert_eq!(position["content"][0]["content"][1]["value"], 2, "reset reaches grouped components");
+}
+
 fn palette_menus_and_reset<E: Engine>() {
     let mut runtime = Runtime::<E>::new().unwrap();
     let scope = runtime.create_scope(400.0, 300.0).unwrap();
@@ -298,6 +333,11 @@ macro_rules! engine_tests {
             #[test]
             fn a_value_the_user_sets_is_no_longer_mixed() {
                 super::a_value_the_user_sets_is_no_longer_mixed::<$engine>();
+            }
+
+            #[test]
+            fn groups_hold_components_in_rows_and_sections() {
+                super::groups_hold_components_in_rows_and_sections::<$engine>();
             }
 
             #[test]
