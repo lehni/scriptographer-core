@@ -9,8 +9,9 @@ import { natives } from './natives.js'
 // }`. Each module runs once per script, per kind; a cycle throws. The app reads
 // the modules, from files or the web, with `readModule(url)`.
 
-// The modules, by URL and kind: their exports, or `null` while they run.
-const modules = new Map()
+// The modules of each script, by its scope, then by URL and kind: their
+// exports, or `null` while they run.
+const modulesByScope = new WeakMap()
 
 // What `PaperScript.execute()` takes for code at `url`, in `scope`:
 export function getOptions(scope, url, isPaperScript, handlerNames) {
@@ -22,6 +23,11 @@ export function getOptions(scope, url, isPaperScript, handlerNames) {
     handlerNames,
     paperFeatures: isPaperScript ? undefined : { operatorOverloading: false }
   }
+}
+
+// Forgets the modules of the script in `scope`, as it stops:
+export function clearModules(scope) {
+  modulesByScope.delete(scope)
 }
 
 function importModule(scope, specifier, importer, attributes) {
@@ -44,6 +50,11 @@ function importModule(scope, specifier, importer, attributes) {
     ? type === 'paperscript'
     : /\.pjs$/i.test(url.pathname)
   const key = `${isPaperScript ? 'paperscript' : 'javascript'} ${url.href}`
+  let modules = modulesByScope.get(scope)
+  if (!modules) {
+    modules = new Map()
+    modulesByScope.set(scope, modules)
+  }
   if (modules.has(key)) {
     return modules.get(key) ?? fail('it imports itself, through its imports')
   }

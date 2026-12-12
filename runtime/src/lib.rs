@@ -517,10 +517,39 @@ impl<E: Engine> Runtime<E> {
         self.engine.eval(source).map(|_| ())
     }
 
-    /// Calls the script's handler `name` (one of [`HANDLERS`]), when it defines one. Returns
-    /// whether it did.
-    pub fn call_handler(&mut self, name: &str) -> Result<bool, Error> {
-        self.engine.with_call(|call| Ok(matches!(call_bundle(call, "callHandler", &[Value::String(name.into())])?, Value::Bool(true))))
+    /// Calls the handler `name` (one of [`HANDLERS`]) of the script in `scope`, when it defines
+    /// one. Returns whether it did.
+    pub fn call_handler(&mut self, scope: &Scope<E::Handle>, name: &str) -> Result<bool, Error> {
+        self.engine.with_call(|call| {
+            let args = [Value::Js(scope.0.clone()), Value::String(name.into())];
+            Ok(matches!(call_bundle(call, "callHandler", &args)?, Value::Bool(true)))
+        })
+    }
+
+    /// Whether the script in `scope` keeps running, as the runtime runs one script: it has work
+    /// left of its own (a tool, `onFrame` or `onResize`, palettes, timers, or a run that still
+    /// awaits), effects, draw handlers or key listeners, or the runtime has something to run
+    /// ([`Runtime::is_running`]). Once it doesn't, the app ends the script.
+    pub fn keeps_running(&mut self, scope: &Scope<E::Handle>) -> Result<bool, Error> {
+        if self.is_running() {
+            Ok(true)
+        } else {
+            self.engine.with_call(|call| {
+                let is_true = |value| matches!(value, Value::Bool(true));
+                let project = object(call, &scope.0, "project")?;
+                Ok(is_true(call_bundle(call, "keepsRunning", &[Value::Js(scope.0.clone())])?)
+                    || is_true(call_bundle(call, "hasEffects", &[])?)
+                    || is_true(method(call, &project, "hasDrawHandlers", &[])?)
+                    || is_true(call_bundle(call, "hasKeyListeners", &[])?))
+            })
+        }
+    }
+
+    /// Stops the script in `scope`: its `onStop` runs, then its tools, palettes, timers,
+    /// `onFrame` and `onResize` go, and running it again starts it anew. What it opened through
+    /// the realm, requests, sockets, workers and listeners, ends with the runtime.
+    pub fn stop_script(&mut self, scope: &Scope<E::Handle>) -> Result<(), Error> {
+        self.engine.with_call(|call| call_bundle(call, "stopScript", &[Value::Js(scope.0.clone())]).map(|_| ()))
     }
 
     /// Adds the items in `json`, Paper.js JSON, to the scope's project (`project.importJSON()`).
@@ -670,17 +699,38 @@ impl<E: Engine> Runtime<E> {
         })
     }
 
-    /// Sets the global `script`, as Scriptographer's: `script.file` and `script.directory`, the
-    /// script's file and its folder as `LocalFile`s (`null` for code typed in the console), `script.keepAlive`,
-    /// which the script sets to keep running when another script runs, and
-    /// `script.preferences`, the preferences the script last left ([`Runtime::keep_preferences`]).
-    /// Its `localStorage` is kept in the app's folder for them, when it has one and the script a
-    /// file; `navigator.language` is the app's.
-    pub fn set_script(&mut self, setup: &Setup) -> Result<(), Error> {
+    /// Sets the `script` of the script in `scope`, as Scriptographer's: `script.file` and
+    /// `script.directory`, the script's file and its folder as `LocalFile`s (`null` for code typed
+    /// in the console), and `script.preferences`, the preferences the script last left
+    /// ([`Runtime::keep_preferences`]). Its `localStorage` is kept in the app's folder for them,
+    /// when it has one and the script a file; `navigator.language` is the app's.
+    pub fn set_script(&mut self, scope: &Scope<E::Handle>, setup: &Setup) -> Result<(), Error> {
+        self.set_up(setup)?;
+        let host = self.host.borrow();
+        let preferences = match host.local_storage.with(|s| s.preferences.clone()) {
+            kept @ serde_json::Value::Object(_) => Value::String(kept.to_string()),
+            _ => Value::Null,
+        };
+        // On the web, scripts have no files.
+        #[cfg(not(target_arch = "wasm32"))]
+        let path = |path: Option<&std::path::Path>| path.map_or(Value::Null, |path| Value::String(path.to_string_lossy().into_owned()));
+        #[cfg(not(target_arch = "wasm32"))]
+        let paths = [path(host.file.as_deref()), path(host.directory.as_deref())];
+        #[cfg(target_arch = "wasm32")]
+        let paths = [Value::Null, Value::Null];
+        drop(host);
+        self.engine.with_call(|call| {
+            let [file, directory] = paths;
+            call_bundle(call, "setScript", &[Value::Js(scope.0.clone()), file, directory, preferences]).map(|_| ())
+        })
+    }
+
+    /// Sets up the realm for the script of `setup`, a script's or a worker's: its storage, files,
+    /// cache, `navigator.language` and `location`.
+    pub(crate) fn set_up(&mut self, setup: &Setup) -> Result<(), Error> {
         let Setup { file, storage, cache, language } = setup;
         let file = file.as_deref();
         let global = self.engine.global()?;
-        let directory = file.and_then(|f| std::path::Path::new(f).parent()).map(std::path::Path::to_path_buf);
         {
             let mut host = self.host.borrow_mut();
             if let (Some(folder), Some(file)) = (storage, file) {
@@ -693,27 +743,16 @@ impl<E: Engine> Runtime<E> {
             host.language.clone_from(language);
             host.cache.clone_from(cache);
             host.file = file.map(std::path::PathBuf::from);
-            host.directory = directory.clone();
+            host.directory = file.and_then(|f| std::path::Path::new(f).parent()).map(std::path::Path::to_path_buf);
         }
-        let preferences = match self.host.borrow().local_storage.with(|s| s.preferences.clone()) {
-            kept @ serde_json::Value::Object(_) => Value::String(kept.to_string()),
-            _ => Value::Null,
-        };
-        // On the web, scripts have no files.
-        #[cfg(not(target_arch = "wasm32"))]
-        let path = |path: Option<&std::path::Path>| path.map_or(Value::Null, |path| Value::String(path.to_string_lossy().into_owned()));
-        #[cfg(not(target_arch = "wasm32"))]
-        let paths = [path(file.map(std::path::Path::new)), path(directory.as_deref())];
-        #[cfg(target_arch = "wasm32")]
-        let paths = [Value::Null, Value::Null];
-        self.engine.with_call(|call| {
-            let [file, directory] = paths;
-            call_bundle(call, "setScript", &[file, directory, preferences])?;
-            if let (Some(language), Value::Js(navigator)) = (language, call.get(&global, "navigator")?) {
-                set_language(call, &navigator, language)?;
-            }
-            Ok(())
-        })?;
+        if let Some(language) = language {
+            self.engine.with_call(|call| {
+                if let Value::Js(navigator) = call.get(&global, "navigator")? {
+                    set_language(call, &navigator, language)?;
+                }
+                Ok(())
+            })?;
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(url) = file.and_then(|file| url::Url::from_file_path(file).ok()) {
             self.set_location(url.as_str())?;
@@ -727,19 +766,15 @@ impl<E: Engine> Runtime<E> {
         self.engine.with_call(|call| call_bundle(call, "setLocation", &[Value::String(href.into())]).map(|_| ()))
     }
 
-    /// Keeps `script.preferences` with the script's `localStorage`, when they changed.
-    pub fn keep_preferences(&mut self) -> Result<(), Error> {
-        let preferences = self.engine.with_call(|call| call_bundle(call, "getPreferences", &[]))?;
+    /// Keeps `script.preferences` of the script in `scope` with its `localStorage`, when they
+    /// changed.
+    pub fn keep_preferences(&mut self, scope: &Scope<E::Handle>) -> Result<(), Error> {
+        let preferences = self.engine.with_call(|call| call_bundle(call, "getPreferences", &[Value::Js(scope.0.clone())]))?;
         if let Value::String(preferences) = preferences {
             let preferences = serde_json::from_str(&preferences).map_err(|e| Error::Script(format!("script.preferences: {e}")))?;
             self.host.borrow().local_storage.with(|s| s.keep_preferences(preferences));
         }
         Ok(())
-    }
-
-    /// Whether the script set `script.keepAlive`.
-    pub fn keep_alive(&mut self) -> Result<bool, Error> {
-        self.engine.with_call(|call| Ok(matches!(call_bundle(call, "keepsAlive", &[])?, Value::Bool(true))))
     }
 
     /// A way to stop the runtime's scripts from another thread, where the engine has one.

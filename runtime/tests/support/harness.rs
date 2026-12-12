@@ -40,7 +40,9 @@ pub fn run(prelude: &str, testharness: &str, source: &str, file: &Path, storage:
         storage: storage.map(Path::to_path_buf),
         ..Default::default()
     };
-    runtime.set_script(&setup).unwrap();
+    // The test runs in the realm, but sets up as a script does:
+    let scope = runtime.create_scope(800.0, 600.0).unwrap();
+    runtime.set_script(&scope, &setup).unwrap();
     let interrupt = runtime.interrupt().unwrap();
     let (stop, stopped) = std::sync::mpsc::channel::<()>();
     let watchdog = std::thread::spawn(move || {

@@ -9,7 +9,8 @@ import { defineInterfaces } from './define.js'
 // `onSelect()`. What the script changes in `values` or in the components shows
 // in the panel.
 
-// The open palettes by their numbers, with what was last reported of them:
+// The open palettes by their numbers, with the scope of the script that opened
+// them and what was last reported of them:
 const palettes = new Map()
 let lastId = 0
 
@@ -31,7 +32,7 @@ export class Palette {
       }
     }
     this.#defaults = getComponents(components)
-    palettes.set(++lastId, { palette: this, reported: '' })
+    palettes.set(++lastId, { palette: this, scope: null, reported: '' })
   }
 
   // Every component's value back to the one it was defined with.
@@ -47,11 +48,23 @@ export class Palette {
 
 defineInterfaces(Palette)
 
-// The palettes that are new or changed since the last call, as the app shows
-// them: `{ id, title, components }`.
-export function takePalettes() {
+// The `Palette` of the script in `scope`, whose palettes are the script's:
+export function createPalette(scope) {
+  const Base = Palette
+  return class Palette extends Base {
+    constructor(...args) {
+      super(...args)
+      // The entry that `super()` just added:
+      palettes.get(lastId).scope = scope
+    }
+  }
+}
+
+// The palettes of the script in `scope` that are new or changed since the
+// last call, as the app shows them: `{ id, title, components }`.
+export function takePalettes(scope) {
   const changed = []
-  for (const [id, entry] of palettes) {
+  for (const [id, entry] of getEntries(scope)) {
     const state = getState(id, entry.palette)
     const text = JSON.stringify(state)
     if (entry.reported !== text) {
@@ -62,16 +75,23 @@ export function takePalettes() {
   return changed
 }
 
-export function hasPalettes() {
-  return palettes.size > 0
+export function hasPalettes(scope) {
+  return getEntries(scope).length > 0
 }
 
-// What the user did in palette `id`: `change` a component's value, `click` a
-// button or menu entry, or `close` it.
-export function handlePaletteEvent(id, type, name, value) {
+// Forgets the palettes of the script in `scope`, as it stops: the app closes
+// what it shows of them.
+export function closePalettes(scope) {
+  for (const [id] of getEntries(scope)) palettes.delete(id)
+}
+
+// What the user did in palette `id` of the script in `scope`: `change` a
+// component's value, `click` a button or menu entry, or `close` it.
+export function handlePaletteEvent(scope, id, type, name, value) {
   const entry = palettes.get(id)
-  if (entry) {
+  if (entry?.scope === scope) {
     const { palette } = entry
+    scope.activate()
     const { components, values } = palette
     const definition = components[name]
     if (type === 'change') {
@@ -99,6 +119,10 @@ export function handlePaletteEvent(id, type, name, value) {
       call(palette, 'onClose')
     }
   }
+}
+
+function getEntries(scope) {
+  return [...palettes].filter(([, entry]) => entry.scope === scope)
 }
 
 function getState(id, palette) {

@@ -207,7 +207,7 @@ fn palettes_report_and_take_what_the_user_does<E: Engine>() {
         }, values)\n\
         palette.onChange = function(component) { console.log('changed', component.name, component.value, component.label) }";
     runtime.execute(&scope, script).unwrap();
-    let palettes = runtime.take_palettes().unwrap();
+    let palettes = runtime.take_palettes(&scope).unwrap();
     assert_eq!(
         palettes,
         [json!({"id": 1, "title": "Circles", "components": [
@@ -215,15 +215,15 @@ fn palettes_report_and_take_what_the_user_does<E: Engine>() {
             {"name": "draw", "type": "button", "value": "Draw"}
         ]})]
     );
-    assert!(runtime.take_palettes().unwrap().is_empty(), "reported once, until it changes");
-    runtime.palette_event(1, PaletteEvent::Change("radius".into(), json!(20))).unwrap();
-    runtime.palette_event(1, PaletteEvent::Click("draw".into())).unwrap();
+    assert!(runtime.take_palettes(&scope).unwrap().is_empty(), "reported once, until it changes");
+    runtime.palette_event(&scope, 1, PaletteEvent::Change("radius".into(), json!(20))).unwrap();
+    runtime.palette_event(&scope, 1, PaletteEvent::Click("draw".into())).unwrap();
     assert_eq!(runtime.take_output(), ["radius 20 20", "changed radius 20 Radius", "draw 20"]);
     runtime.execute(&scope, "project.activeLayer.data.x = 1").unwrap();
-    assert!(runtime.take_palettes().unwrap().is_empty(), "the change came from the panel");
-    assert!(runtime.has_palettes());
-    runtime.palette_event(1, PaletteEvent::Close).unwrap();
-    assert!(!runtime.has_palettes());
+    assert!(runtime.take_palettes(&scope).unwrap().is_empty(), "the change came from the panel");
+    assert!(runtime.has_palettes(&scope));
+    runtime.palette_event(&scope, 1, PaletteEvent::Close).unwrap();
+    assert!(!runtime.has_palettes(&scope));
 }
 
 fn what_the_script_changes_shows_in_the_palette<E: Engine>() {
@@ -232,10 +232,10 @@ fn what_the_script_changes_shows_in_the_palette<E: Engine>() {
     runtime.set_time(0.0);
     let scope = runtime.create_scope(400.0, 300.0).unwrap();
     runtime.execute(&scope, "var values = {}\nnew Palette('P', { size: { value: 1 } }, values)\nfunction onFrame() { values.size = 2 }").unwrap();
-    assert_eq!(runtime.take_palettes().unwrap()[0]["components"][0]["value"], 1);
+    assert_eq!(runtime.take_palettes(&scope).unwrap()[0]["components"][0]["value"], 1);
     runtime.set_time(20.0);
     runtime.run_timers().unwrap();
-    assert_eq!(runtime.take_palettes().unwrap()[0]["components"][0]["value"], 2);
+    assert_eq!(runtime.take_palettes(&scope).unwrap()[0]["components"][0]["value"], 2);
 }
 
 fn what_the_script_changes_in_a_component_shows_too<E: Engine>() {
@@ -249,9 +249,9 @@ fn what_the_script_changes_in_a_component_shows_too<E: Engine>() {
             } }\n\
         })";
     runtime.execute(&scope, script).unwrap();
-    runtime.take_palettes().unwrap();
-    runtime.palette_event(1, PaletteEvent::Click("lock".into())).unwrap();
-    let mode = &runtime.take_palettes().unwrap()[0]["components"][0];
+    runtime.take_palettes(&scope).unwrap();
+    runtime.palette_event(&scope, 1, PaletteEvent::Click("lock".into())).unwrap();
+    let mode = &runtime.take_palettes(&scope).unwrap()[0]["components"][0];
     assert_eq!(mode["enabled"], false);
     assert_eq!(mode["options"], json!(["a", "b", "c"]));
 }
@@ -267,14 +267,14 @@ fn palette_menus_and_reset<E: Engine>() {
         }, values)\n\
         globalThis.resetClosed = function() { values.size = 9; palette.reset(); console.log('closed', values.size) }";
     runtime.execute(&scope, script).unwrap();
-    let components = &runtime.take_palettes().unwrap()[0]["components"];
+    let components = &runtime.take_palettes(&scope).unwrap()[0]["components"];
     assert_eq!(components[0]["value"], 5, "the values given win over the definition's");
     assert_eq!(components[0]["steppers"], true, "a number with units has steppers");
     assert_eq!(components[2]["type"], "menu-entry", "onSelect makes a menu entry");
-    runtime.palette_event(1, PaletteEvent::Click("reset".into())).unwrap();
+    runtime.palette_event(&scope, 1, PaletteEvent::Click("reset".into())).unwrap();
     assert_eq!(runtime.take_output(), ["reset 1 1"], "back to the value it was defined with");
-    assert_eq!(runtime.take_palettes().unwrap()[0]["components"][0]["value"], 1, "and the palette shows it");
-    runtime.palette_event(1, PaletteEvent::Close).unwrap();
+    assert_eq!(runtime.take_palettes(&scope).unwrap()[0]["components"][0]["value"], 1, "and the palette shows it");
+    runtime.palette_event(&scope, 1, PaletteEvent::Close).unwrap();
     runtime.execute(&scope, "resetClosed()").unwrap();
     assert_eq!(runtime.take_output(), ["closed 1"], "a closed palette resets too");
 }

@@ -16,7 +16,7 @@ import { setupArtboards } from './artboards.js'
 import { setupSwatches } from './swatches.js'
 import { setupDocuments } from './documents.js'
 import { setupShapes } from './shapes.js'
-import { applyEffect, watchEffects } from './effects.js'
+import { applyEffect, hasEffects, watchEffects } from './effects.js'
 import { drawOverlay } from './overlay.js'
 import { DOMException } from './dom-exception.js'
 import {
@@ -38,18 +38,14 @@ import { formatError } from './format-error.js'
 import { LocalFile } from './local-file.js'
 import { WorkerLocation, setLocation } from './location.js'
 import { Lock, LockManager } from './locks.js'
-import {
-  Palette,
-  handlePaletteEvent,
-  hasPalettes,
-  takePalettes
-} from './palette.js'
+import { handlePaletteEvent, hasPalettes, takePalettes } from './palette.js'
 import {
   callHandler,
   executeScript,
   getPreferences,
-  keepsAlive,
-  setScript
+  keepsRunning,
+  setScript,
+  stopScript
 } from './script.js'
 import { Storage, createStorage } from './storage.js'
 import { StorageManager } from './storage-manager.js'
@@ -205,11 +201,11 @@ if (!globalThis.DOMMatrix) {
 }
 setupDialog((globalThis.Dialog ??= {}))
 setupShapes(paper.Path)
-inject(globalThis, { Palette })
 // What the runtime reports of the palettes, and tells them:
 Object.assign(natives, { takePalettes, hasPalettes, handlePaletteEvent })
-// What it watches the scripts' effects with, and draws them with:
-Object.assign(natives, { watchEffects, applyEffect })
+// What it watches the scripts' effects with, asks whether they have any with,
+// and draws them with:
+Object.assign(natives, { watchEffects, hasEffects, applyEffect })
 // What it gives `Project` the app's documents with:
 Object.assign(natives, { setupDocuments })
 // What it gives the documents' projects their artboards and swatches with:
@@ -224,14 +220,16 @@ Object.assign(natives, { dispatchKey, hasKeyListeners })
 Object.assign(natives, { getSelection })
 // What it previews items it has as JSON with, without adding them to a project:
 Object.assign(natives, { getPaths })
-// What it runs scripts with, sets up their `script` with, reads of it once
-// the script's work is done, and calls their handlers with:
+// What it runs scripts with, each in a scope of its own, sets up their `script`
+// with, reads of it once the script's work is done, calls their handlers with,
+// asks whether they have work left with, and stops them with:
 Object.assign(natives, {
   executeScript,
   callHandler,
   setScript,
   getPreferences,
-  keepsAlive
+  keepsRunning,
+  stopScript
 })
 // What it writes the errors of the scripts' runs with, as the console does:
 Object.assign(natives, { formatError })

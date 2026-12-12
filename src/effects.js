@@ -5,10 +5,14 @@ import { natives } from './natives.js'
 // draws with what the script drew of them: the runtime calls `applyEffect()`
 // once an object's input to one changed.
 
+// The types of the effects the scripts registered, which keep them running:
+const types = new Set()
+
 // Watches the effects that register from now on, after the app's own:
 export function watchEffects(Effect) {
   const { add, remove } = Effect
   Effect.add = function (effect) {
+    types.add(effect.type)
     natives.effects.define(
       effect.type,
       effect.label,
@@ -19,9 +23,16 @@ export function watchEffects(Effect) {
   }
   Effect.remove = function (effect) {
     const removed = remove.call(this, effect)
-    if (removed) natives.effects.forget(effect.type)
+    if (removed) {
+      types.delete(effect.type)
+      natives.effects.forget(effect.type)
+    }
     return removed
   }
+}
+
+export function hasEffects() {
+  return types.size > 0
 }
 
 // What the effect of `type` with `parameters` makes of `art`, Paper.js JSON of

@@ -112,6 +112,110 @@ fn the_last_run_has_the_tool<E: Engine>() {
     assert_eq!(runtime.take_output(), ["second"]);
 }
 
+/// Stopping a script runs its `onStop` and ends what keeps it running: its tool, palettes, timers
+/// and `onFrame`.
+fn a_stopped_script_leaves_nothing_running<E: Engine>() {
+    let mut runtime = Runtime::<E>::new().unwrap();
+    runtime.set_time(0.0);
+    let scope = runtime.create_scope(800.0, 600.0).unwrap();
+    runtime.set_script(&scope, &Setup::default()).unwrap();
+    runtime
+        .execute(
+            &scope,
+            "new Palette('Options', { size: { type: 'number', value: 1 } })\n\
+             setInterval(() => print('tick'), 10)\n\
+             function onFrame() {}\n\
+             function onMouseDown() {}\n\
+             function onStop() { print('stopped') }",
+        )
+        .unwrap();
+    assert!(runtime.has_tool(&scope).unwrap() && runtime.has_palettes(&scope) && runtime.keeps_running(&scope).unwrap());
+    runtime.stop_script(&scope).unwrap();
+    runtime.set_time(100.0);
+    runtime.run_timers().unwrap();
+    assert_eq!(runtime.take_output(), ["stopped"]);
+    assert!(!runtime.has_tool(&scope).unwrap() && !runtime.has_palettes(&scope) && !runtime.keeps_running(&scope).unwrap());
+    assert!(!runtime.is_running());
+    assert!(!runtime.call_handler(&scope, "onStop").unwrap(), "its handlers are gone");
+}
+
+/// Scripts in scopes of one realm, as on the web, each have their own handlers, palettes and
+/// timers, which run in their scope, and stop on their own.
+fn scripts_in_one_realm_keep_their_own_state<E: Engine>() {
+    let mut runtime = Runtime::<E>::new().unwrap();
+    runtime.set_time(0.0);
+    let one = runtime.create_scope(800.0, 600.0).unwrap();
+    let two = runtime.create_scope(800.0, 600.0).unwrap();
+    runtime
+        .execute(
+            &one,
+            "new Palette('One', {})\n\
+             const mine = new Path().project\n\
+             setTimeout(() => print('one', new Path().project === mine), 10)\n\
+             function onStop() { print('one stopped') }",
+        )
+        .unwrap();
+    runtime.execute(&two, "setInterval(() => print('two'), 10)").unwrap();
+    assert!(runtime.has_palettes(&one) && !runtime.has_palettes(&two));
+    runtime.set_time(10.0);
+    runtime.run_timers().unwrap();
+    assert_eq!(runtime.take_output(), ["one true", "two"], "one's timer drew into its own project");
+    assert!(!runtime.call_handler(&two, "onStop").unwrap(), "two exported no onStop");
+    runtime.stop_script(&one).unwrap();
+    runtime.set_time(20.0);
+    runtime.run_timers().unwrap();
+    assert_eq!(runtime.take_output(), ["one stopped", "two"]);
+    assert!(!runtime.has_palettes(&one) && runtime.is_running(), "two still runs");
+    runtime.stop_script(&two).unwrap();
+    assert!(!runtime.is_running());
+}
+
+/// Scripts whose scopes share a project, and so its view, as on the web, each animate with their
+/// own `onFrame`, which stopping one of them leaves to the others.
+fn scripts_sharing_a_view_keep_their_own_frames<E: Engine>() {
+    let mut runtime = Runtime::<E>::new().unwrap();
+    runtime.set_time(0.0);
+    let one = runtime.create_scope(800.0, 600.0).unwrap();
+    let two = runtime.create_scope(800.0, 600.0).unwrap();
+    runtime.execute(&one, "globalThis.shared = paper.project\nfunction onFrame() { print('one') }").unwrap();
+    // Before its script runs, as the app gives a scope its project:
+    runtime.execute(&two, "paper.project = globalThis.shared").unwrap();
+    runtime.execute(&two, "function onFrame() { print('two') }").unwrap();
+    runtime.set_time(20.0);
+    runtime.run_timers().unwrap();
+    assert_eq!(runtime.take_output(), ["one", "two"]);
+    runtime.stop_script(&two).unwrap();
+    runtime.set_time(40.0);
+    runtime.run_timers().unwrap();
+    assert_eq!(runtime.take_output(), ["one"]);
+}
+
+/// A script keeps running while it has work left: a run that awaits, then a timer, until neither
+/// is left, then key listeners; one that only draws is done once it ran.
+fn scripts_keep_running_while_they_have_work<E: Engine>() {
+    let mut runtime = Runtime::<E>::new().unwrap();
+    runtime.set_time(0.0);
+    let drawing = runtime.create_scope(800.0, 600.0).unwrap();
+    runtime.execute(&drawing, "Path.circle(new Point(50, 50), 20)").unwrap();
+    assert!(runtime.keeps_running(&drawing).unwrap(), "its view waits for the frame that shows it");
+    runtime.set_time(20.0);
+    runtime.run_timers().unwrap();
+    assert!(!runtime.keeps_running(&drawing).unwrap(), "it only drew");
+    let waiting = runtime.create_scope(800.0, 600.0).unwrap();
+    runtime.execute(&waiting, "await new Promise(resolve => setTimeout(resolve, 10))\nsetTimeout(() => {}, 10)").unwrap();
+    assert!(runtime.keeps_running(&waiting).unwrap(), "it awaits");
+    runtime.set_time(30.0);
+    runtime.run_timers().unwrap();
+    assert!(runtime.keeps_running(&waiting).unwrap(), "its last timer waits");
+    runtime.set_time(40.0);
+    runtime.run_timers().unwrap();
+    runtime.set_time(60.0);
+    runtime.run_timers().unwrap();
+    assert!(!runtime.keeps_running(&waiting).unwrap());
+    runtime.execute(&waiting, "addEventListener('keydown', () => {})").unwrap();
+    assert!(runtime.keeps_running(&waiting).unwrap(), "it listens to keys");
+}
+
 fn script_errors_are_returned<E: Engine>() {
     let mut runtime = Runtime::<E>::new().unwrap();
     let scope = runtime.create_scope(800.0, 600.0).unwrap();
@@ -268,8 +372,8 @@ fn local_files_read_write_and_list<E: Engine>(name: &str) {
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).unwrap();
     let mut runtime = Runtime::<E>::new().unwrap();
-    runtime.set_script(&Setup { file: Some(folder.join("script.js").to_string_lossy().into_owned()), ..Setup::default() }).unwrap();
     let scope = runtime.create_scope(800.0, 600.0).unwrap();
+    runtime.set_script(&scope, &Setup { file: Some(folder.join("script.js").to_string_lossy().into_owned()), ..Setup::default() }).unwrap();
     let script = "const notes = new LocalFile('notes.txt')\n\
          console.log(notes instanceof File, notes instanceof Blob, await notes.exists(), notes.name, notes.extension, notes.type, notes.parent.path == script.directory.path)\n\
          try { await notes.text() } catch (e) { console.log(e.name) }\n\
@@ -310,7 +414,7 @@ fn scripts_await_at_the_top_level<E: Engine>() {
     runtime.execute(&scope, "const two = await Promise.resolve(2)\nconsole.log(two)\nfunction onStop() { console.log('stopped') }").unwrap();
     runtime.set_time(0.0);
     runtime.run_timers().unwrap();
-    assert!(runtime.call_handler("onStop").unwrap(), "its handlers, once it has finished");
+    assert!(runtime.call_handler(&scope, "onStop").unwrap(), "its handlers, once it has finished");
     assert_eq!(runtime.take_output(), ["2", "stopped"]);
     let failure = runtime.execute(&scope, "await null\nthrow new Error('now')").unwrap_err();
     assert!(failure.to_string().contains("now"), "a failure before it returns is its error: {failure}");
@@ -330,8 +434,8 @@ fn script_errors_show_the_scripts_own_frames() {
     let file = folder.join("failing.js");
     let url = format!("file://{}", file.display());
     let mut runtime = Runtime::<scriptographer_runtime::V8>::new().unwrap();
-    runtime.set_script(&Setup { file: Some(file.to_string_lossy().into()), ..Setup::default() }).unwrap();
     let scope = runtime.create_scope(800.0, 600.0).unwrap();
+    runtime.set_script(&scope, &Setup { file: Some(file.to_string_lossy().into()), ..Setup::default() }).unwrap();
     // Through Paper.js, whose frames sit between the script's:
     let fail = "function fail() { new Path().on('deep', function () { throw new Error('deep') }).emit('deep') }\n";
     for (source, line) in [(format!("{fail}fail()"), 2), (format!("{fail}await null\nfail()"), 3)] {
@@ -394,8 +498,8 @@ fn web_imports_are_kept_for_the_next_run<E: Engine>(name: &str) {
     let _ = std::fs::remove_dir_all(&cache);
     let run = || {
         let mut runtime = Runtime::<E>::new().unwrap();
-        runtime.set_script(&Setup { cache: Some(cache.clone()), ..Setup::default() }).unwrap();
         let scope = runtime.create_scope(800.0, 600.0).unwrap();
+        runtime.set_script(&scope, &Setup { cache: Some(cache.clone()), ..Setup::default() }).unwrap();
         runtime.execute(&scope, &format!("import {{ kept }} from '{address}/kept.js'\nconsole.log(kept)")).unwrap();
         runtime.take_output().into_iter().filter(|line| !line.starts_with("import ")).collect::<Vec<_>>()
     };
@@ -725,8 +829,8 @@ fn scripts_keep_their_own_files<E: Engine>(name: &str) {
     let _ = std::fs::remove_dir_all(&folder);
     let run = |setup: Setup, source: &str| {
         let mut runtime = Runtime::<E>::new().unwrap();
-        runtime.set_script(&setup).unwrap();
         let scope = runtime.create_scope(800.0, 600.0).unwrap();
+        runtime.set_script(&scope, &setup).unwrap();
         runtime.execute(&scope, source).unwrap();
         runtime.take_output()
     };
@@ -758,7 +862,8 @@ fn scripts_keep_their_own_files<E: Engine>(name: &str) {
     )
     .unwrap();
     let mut runtime = Runtime::<E>::new().unwrap();
-    runtime.set_script(&setup).unwrap();
+    let scope = runtime.create_scope(800.0, 600.0).unwrap();
+    runtime.set_script(&scope, &setup).unwrap();
     runtime
         .eval(
             "const worker = new Worker('reader.js')\n\
@@ -878,8 +983,8 @@ fn scripts_import_modules<E: Engine>(name: &str) {
     write("a.js", "import { b } from './b.js'\nexport const a = 1");
     write("b.js", "import { a } from './a.js'\nexport const b = 2");
     let mut runtime = Runtime::<E>::new().unwrap();
-    runtime.set_script(&Setup { file: Some(folder.join("script.js").to_string_lossy().into_owned()), ..Setup::default() }).unwrap();
     let scope = runtime.create_scope(800.0, 600.0).unwrap();
+    runtime.set_script(&scope, &Setup { file: Some(folder.join("script.js").to_string_lossy().into_owned()), ..Setup::default() }).unwrap();
     runtime
         .execute(
             &scope,
@@ -1218,8 +1323,8 @@ fn scripts_load_files_from_their_location<E: Engine>(name: &str) {
     let pixels = image::RgbaImage::from_raw(2, 1, vec![255, 0, 0, 255, 0, 0, 255, 255]).unwrap();
     pixels.save(folder.join("photo.png")).unwrap();
     let mut runtime = Runtime::<E>::new().unwrap();
-    runtime.set_script(&Setup { file: Some(folder.join("script.js").to_string_lossy().into_owned()), ..Setup::default() }).unwrap();
     let scope = runtime.create_scope(800.0, 600.0).unwrap();
+    runtime.set_script(&scope, &Setup { file: Some(folder.join("script.js").to_string_lossy().into_owned()), ..Setup::default() }).unwrap();
     let script = "console.log(location instanceof WorkerLocation, location.protocol, location.pathname.endsWith('/script.js'), String(location) === location.href)\n\
          const response = await fetch('data.json')\n\
          console.log(await response.text(), response.url === new URL('data.json', location).href, (await fetch('photo.png')).headers.get('content-type'))\n\
@@ -1998,13 +2103,13 @@ fn a_scripts_runtimes_share_its_storage<E: Engine>(name: &str) {
         Setup { file: Some(folder.join("script.js").to_string_lossy().into_owned()), storage: Some(folder.join("storage")), ..Setup::default() };
     let start = || {
         let mut runtime = Runtime::<E>::new().unwrap();
-        runtime.set_script(&setup).unwrap();
         let scope = runtime.create_scope(800.0, 600.0).unwrap();
+        runtime.set_script(&scope, &setup).unwrap();
         (runtime, scope)
     };
     let (mut first, scope) = start();
     first.execute(&scope, "localStorage.count = 1\nscript.preferences.count = 1").unwrap();
-    first.keep_preferences().unwrap();
+    first.keep_preferences(&scope).unwrap();
     // Before the first one writes anything:
     let (mut second, scope) = start();
     second.execute(&scope, "console.log(localStorage.count, script.preferences.count)").unwrap();
@@ -2019,10 +2124,10 @@ fn local_storage_and_preferences_last_and_session_storage_doesnt<E: Engine>(name
     let (script, storage) = (folder.join("script.js").to_string_lossy().into_owned(), folder.join("storage"));
     let run = |source: &str| {
         let mut runtime = Runtime::<E>::new().unwrap();
-        runtime.set_script(&Setup { file: Some(script.clone()), storage: Some(storage.clone()), ..Setup::default() }).unwrap();
         let scope = runtime.create_scope(800.0, 600.0).unwrap();
+        runtime.set_script(&scope, &Setup { file: Some(script.clone()), storage: Some(storage.clone()), ..Setup::default() }).unwrap();
         runtime.execute(&scope, source).unwrap();
-        runtime.keep_preferences().unwrap();
+        runtime.keep_preferences(&scope).unwrap();
         runtime.take_output()
     };
     let first = run("localStorage.setItem('a', 1); localStorage.b = { toString: () => 'two' }; sessionStorage.c = 'gone'\n\
@@ -2170,7 +2275,7 @@ fn navigator_speaks_the_apps_language<E: Engine>() {
     let mut runtime = Runtime::<E>::new().unwrap();
     let scope = runtime.create_scope(800.0, 600.0).unwrap();
     runtime.execute(&scope, "console.log(navigator.language, navigator.languages.join())").unwrap();
-    runtime.set_script(&Setup { language: Some("de".into()), ..Setup::default() }).unwrap();
+    runtime.set_script(&scope, &Setup { language: Some("de".into()), ..Setup::default() }).unwrap();
     runtime.execute(&scope, "console.log(navigator.language, navigator.languages.join())").unwrap();
     assert_eq!(runtime.take_output(), ["en-US en-US", "de de"]);
 }
@@ -2446,7 +2551,8 @@ fn shared_workers_are_shared_by_scripts<E: Engine>(name: &str) {
     .unwrap();
     let open = |worker: &str, said: &str| {
         let mut runtime = Runtime::<E>::new().unwrap();
-        runtime.set_script(&Setup { file: Some(folder.join("script.js").to_string_lossy().into_owned()), ..Setup::default() }).unwrap();
+        let scope = runtime.create_scope(800.0, 600.0).unwrap();
+        runtime.set_script(&scope, &Setup { file: Some(folder.join("script.js").to_string_lossy().into_owned()), ..Setup::default() }).unwrap();
         runtime
             .eval(&format!(
                 "const worker = new SharedWorker('count.js', '{worker}')\n\
@@ -2484,8 +2590,8 @@ fn workers_run_scripts_on_their_threads<E: Engine>(name: &str) {
     )
     .unwrap();
     let mut runtime = Runtime::<E>::new().unwrap();
-    runtime.set_script(&Setup { file: Some(folder.join("script.js").to_string_lossy().into_owned()), ..Setup::default() }).unwrap();
     let scope = runtime.create_scope(800.0, 600.0).unwrap();
+    runtime.set_script(&scope, &Setup { file: Some(folder.join("script.js").to_string_lossy().into_owned()), ..Setup::default() }).unwrap();
     runtime
         .execute(
             &scope,
@@ -2537,8 +2643,8 @@ fn endless_workers_stop_with_their_script() {
     };
     let (dropped, terminated) = (counter("dropped"), counter("terminated"));
     let mut runtime = Runtime::<scriptographer_runtime::V8>::new().unwrap();
-    runtime.set_script(&Setup { file: Some(folder.join("script.js").to_string_lossy().into_owned()), ..Setup::default() }).unwrap();
     let scope = runtime.create_scope(800.0, 600.0).unwrap();
+    runtime.set_script(&scope, &Setup { file: Some(folder.join("script.js").to_string_lossy().into_owned()), ..Setup::default() }).unwrap();
     runtime.execute(&scope, "new Worker('dropped.js')\nnew Worker('terminated.js').terminate()").unwrap();
     let start = std::time::Instant::now();
     while !dropped.exists() && start.elapsed() < std::time::Duration::from_secs(10) {
@@ -2587,8 +2693,8 @@ fn message_channels_join_ports_in_a_script_and_across_workers<E: Engine>(name: &
     )
     .unwrap();
     let mut runtime = Runtime::<E>::new().unwrap();
-    runtime.set_script(&Setup { file: Some(folder.join("script.js").to_string_lossy().into_owned()), ..Setup::default() }).unwrap();
     let scope = runtime.create_scope(800.0, 600.0).unwrap();
+    runtime.set_script(&scope, &Setup { file: Some(folder.join("script.js").to_string_lossy().into_owned()), ..Setup::default() }).unwrap();
     runtime
         .execute(
             &scope,
@@ -2624,8 +2730,8 @@ fn closed_ports_and_terminated_workers_hear_no_more<E: Engine>() {
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("chatty.js"), "postMessage(1)\npostMessage(2)\npostMessage(3)").unwrap();
     let mut runtime = Runtime::<E>::new().unwrap();
-    runtime.set_script(&Setup { file: Some(folder.join("script.js").to_string_lossy().into_owned()), ..Setup::default() }).unwrap();
     let scope = runtime.create_scope(800.0, 600.0).unwrap();
+    runtime.set_script(&scope, &Setup { file: Some(folder.join("script.js").to_string_lossy().into_owned()), ..Setup::default() }).unwrap();
     runtime
         .execute(
             &scope,
@@ -2806,8 +2912,8 @@ fn workers_share_the_hosts_fonts<E: Engine>(name: &str) {
     let mut runtime = Runtime::<E>::new().unwrap();
     add_font(&mut runtime, "SourceSerif4-Regular.ttf");
     runtime.set_fallback_family("Source Serif 4");
-    runtime.set_script(&Setup { file: Some(folder.join("script.js").to_string_lossy().into_owned()), ..Setup::default() }).unwrap();
     let scope = runtime.create_scope(800.0, 600.0).unwrap();
+    runtime.set_script(&scope, &Setup { file: Some(folder.join("script.js").to_string_lossy().into_owned()), ..Setup::default() }).unwrap();
     runtime
         .execute(
             &scope,
@@ -3037,6 +3143,26 @@ macro_rules! engine_tests {
             #[test]
             fn the_last_run_has_the_tool() {
                 super::the_last_run_has_the_tool::<$engine>();
+            }
+
+            #[test]
+            fn a_stopped_script_leaves_nothing_running() {
+                super::a_stopped_script_leaves_nothing_running::<$engine>();
+            }
+
+            #[test]
+            fn scripts_in_one_realm_keep_their_own_state() {
+                super::scripts_in_one_realm_keep_their_own_state::<$engine>();
+            }
+
+            #[test]
+            fn scripts_sharing_a_view_keep_their_own_frames() {
+                super::scripts_sharing_a_view_keep_their_own_frames::<$engine>();
+            }
+
+            #[test]
+            fn scripts_keep_running_while_they_have_work() {
+                super::scripts_keep_running_while_they_have_work::<$engine>();
             }
 
             #[test]

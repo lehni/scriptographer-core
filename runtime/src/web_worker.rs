@@ -287,7 +287,7 @@ fn run<E: Engine>(start: Start, inbox: &Receiver<ToWorker>, outbox: &Arc<Outbox>
             canvases.fonts.inherit(fonts);
         }
         let is_url = url::Url::parse(&key).is_ok();
-        runtime.set_script(&Setup { file: (!is_url).then(|| key.clone()), ..setup }).map_err(|e| e.to_string())?;
+        runtime.set_up(&Setup { file: (!is_url).then(|| key.clone()), ..setup }).map_err(|e| e.to_string())?;
         // A script from the web has its URL as its location, as a file its file's:
         if is_url {
             runtime.set_location(&key).map_err(|e| e.to_string())?;

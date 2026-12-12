@@ -10,9 +10,9 @@ Errors are the realm's: `TypeError`, `RangeError`, or a `DOMException` of the na
 2. acorn (`self.acorn`, which PaperScript prefers), then `vendor/paper-hosted.js`.
 3. `__scriptographer`, then `dist/scriptographer.js`.
 4. The runtime's own globals, after the bundle: `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `requestAnimationFrame`, `cancelAnimationFrame`, and `structuredClone` (see Clone).
-5. Per script: `setScript(file, directory, preferences)`, which gives it `script` (see below), and `setLocation(href)`, the script's file URL.
+5. Per script, in the scope it runs in: `setScript(scope, file, directory, preferences)`, which gives it `script` (see below), and per realm `setLocation(href)`, the script's file URL.
 
-Scripts run through the bundle's `executeScript(scope, source, url)`, with `url` the script's file URL (or a name, for code without a file), which loads what they `import` (see Modules) and keeps the handlers they export, `onStartup`, `onShutdown`, `onStop`, `onAppActivate`, `onAppDeactivate` and `onEditOptions`; the app calls them with `callHandler(name)`. When the script awaits at the top level, `executeScript` returns a Promise that settles once it's done, and rejects with its failure. A script runs in a realm of its own.
+Scripts run through the bundle's `executeScript(scope, source, url)`, with `url` the script's file URL (or a name, for code without a file), which loads what they `import` (see Modules) and keeps the handlers they export, `onStartup`, `onShutdown`, `onStop`, `onAppActivate`, `onAppDeactivate` and `onEditOptions`; the app calls them with `callHandler(scope, name)`. When the script awaits at the top level, `executeScript` returns a Promise that settles once it's done, and rejects with its failure. Each script runs in a scope of its own (see Running).
 
 ## Required as the bundle loads
 
@@ -86,14 +86,15 @@ Each `OffscreenCanvas`, `ImageBitmap`, `Path2D`, `CanvasGradient` and `CanvasPat
 
 ## What the bundle gives the app
 
-- `takePalettes()`: the palettes new or changed since the last call, `{ id, title, components }`. `hasPalettes()`, which keeps a script running. `handlePaletteEvent(id, 'change' | 'click' | 'close', name, value)`.
+- `takePalettes(scope)`: the palettes of the script in `scope` new or changed since the last call, `{ id, title, components }`. `hasPalettes(scope)`, which keeps a script running. `handlePaletteEvent(scope, id, 'change' | 'click' | 'close', name, value)`.
 - `dispatchKey(type, init)`, `hasKeyListeners()`.
 - `getSelection(project)`: the selected items' keys and the selected segments of their paths, as JSON `{ keys, segments }`, where `segments` holds `[key, [[subpath, index], …]]` pairs; a compound path's own paths are its subpaths, in order.
 - `getPaths(scope, json)`: the paths in `json`, a JSON list of Paper.js items, also those in compound paths and groups, without adding them to a project: as JSON `[closed, [x, y, inX, inY, outX, outY, …]]` pairs, each segment's point and handles, absolute, in the items' coordinates.
-- `setScript(file, directory, preferences)`: the global `script`: `file` and `directory` as `LocalFile`s, `keepAlive`, and `preferences` from their JSON (Paper.js's, so Colors and Points come back). `getPreferences()`: their JSON, which the app keeps once a unit of work is done, when it changed. `keepsAlive()`: whether the script set `script.keepAlive`.
+- `setScript(scope, file, directory, preferences)`: the `script` of the script in `scope`: `file` and `directory` as `LocalFile`s, and `preferences` from their JSON (Paper.js's, so Colors and Points come back). `getPreferences(scope)`: their JSON, which the app keeps once a unit of work is done, when it changed.
+- `keepsRunning(scope)`: whether the script in `scope` has work left of its own: a tool, `onFrame` or `onResize`, palettes, timers, or a run that still awaits. `stopScript(scope)`: stops it (see Running).
 - `formatError(error)`: an error's text with the scripts' stack frames, as the console writes it, for errors the app reports itself.
 - `setLocation(href)`, `setupWorker(name, isShared)` (gives what receives messages or connected ports), `makePort(number)`, `getBytes(blob)`, `getGeometryValues(object)`, `notifyRejections`.
-- `watchEffects(Effect)`, `applyEffect(scope, type, parameters, art, key)` (VectorCraft).
+- `watchEffects(Effect)`, `hasEffects()`, `applyEffect(scope, type, parameters, art, key)` (VectorCraft).
 - `setupDocuments(paper)`: `Project.open(file, { activate })`, `Project.create(size, { activate })`, `Project.exportFormats`, and each project's `file`, `name`, `modified`, `save(file)`, `export(file, { format })`, `show()` and `close({ discard })`, through `documents.*`.
 - `setupArtboards(paper)`: each project's `artboards`, `activeArtboard` and `addArtboard({ bounds, name })`, and the artboards' `index`, `name`, `bounds`, `locked` and `remove()`, through `artboards.*`.
 - `setupSwatches(paper)`: each project's `swatches` and `addSwatch(definition, { group, global, spot })`, and the swatch and pattern definitions' `group` and `remove()`, through `swatches.*`.
@@ -104,10 +105,13 @@ Structured serialization, which messages and `structuredClone()` use: primitives
 
 ## Running
 
-- A script keeps running while it has a tool, `onFrame`, timers, palettes, or open requests, sockets, event sources, channels, started ports, waiting locks or workers.
-- Running a script stops the others, unless they set `script.keepAlive`, and leaves the tool's script running. Stopping calls `onStop`.
+- Each script runs in a scope of its own, where the bundle keeps what the script has of its own: `script`, its exported handlers, `Palette` and its palettes, its timers (`setTimeout`, `setInterval`, `requestAnimationFrame`, which run in the scope) and what it imports. An app may give each script a realm of its own, or run several scopes in one realm, as on the web, where `project` and `view` are the realm's, so its scripts share them. What a script opens through the realm, requests, sockets, event sources, channels, ports, locks, workers, key listeners, effects and `localStorage`, is the realm's.
+- Running a script doesn't stop the others. Running a script that is already running stops it first, so there is at most one run of each script file.
+- A script keeps running while it has work of its own, a tool, `onFrame`, timers, palettes or a run that still awaits (`keepsRunning(scope)`), or the realm has effects (`hasEffects()`), draw handlers in the script's project, key listeners (`hasKeyListeners()`), or open requests, sockets, event sources, channels, started ports, waiting locks or workers. Once none is left, the app ends it with `stopScript(scope)`. In a realm with several scripts, only what `keepsRunning(scope)` covers is the script's own.
+- The app shows which scripts are running and lets the user stop each one; Stop Running Scripts stops all of them. Scripts the user marked Run at Startup run once the app has launched.
+- `stopScript(scope)` stops a script: its `onStop` runs, then its tools, palettes, timers, `onFrame` and `onResize` go, and its handlers and modules are forgotten, so running it again starts it anew. The app closes what it shows of the script's palettes and removes its tool buttons, so the toolbar shows only running scripts' tools. An app that can't remove a tool button, such as Illustrator, blanks it (no icon, no title) and reuses it for the next tool. An app with a realm per script then drops the realm, which ends the rest.
 - `script.preferences` is kept after each unit of work, when it changed.
-- A script that works for longer than 5 seconds is asked about: Wait asks again later, Stop ends it.
+- A script that works for longer than 5 seconds is asked about: Wait asks again later, Stop ends it. An app that can't interrupt a script, such as one running scripts in a web page, says so.
 
 ## Modules
 
