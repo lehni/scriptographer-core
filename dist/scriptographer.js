@@ -7345,28 +7345,44 @@ ${value}\r
   // src/overlay.js
   var overlay = null;
   function drawOverlay(project, matrix, width, height, pixelRatio) {
-    if (!project.hasDrawHandlers()) {
+    if (project.hasDrawHandlers()) {
+      overlay = drawScaled(
+        overlay,
+        width,
+        height,
+        pixelRatio,
+        (context) => project.draw(context, matrix, pixelRatio)
+      );
+      return getPixels(overlay);
+    } else {
       overlay = null;
       return null;
     }
-    width = Math.round(width * pixelRatio);
-    height = Math.round(height * pixelRatio);
-    if (overlay?.width !== width || overlay.height !== height) {
-      overlay = new OffscreenCanvas(width, height);
-    }
-    const ctx = overlay.getContext("2d");
-    ctx.save();
-    try {
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.clearRect(0, 0, width, height);
-      ctx.scale(pixelRatio, pixelRatio);
-      project.draw(ctx, matrix, pixelRatio);
-    } finally {
-      ctx.restore();
-    }
-    return canvasSurface(overlay) ?? ctx.getImageData(0, 0, width, height);
   }
   __name(drawOverlay, "drawOverlay");
+  function drawScaled(canvas2, width, height, pixelRatio, draw) {
+    const pixelWidth = Math.round(width * pixelRatio);
+    const pixelHeight = Math.round(height * pixelRatio);
+    if (canvas2?.width !== pixelWidth || canvas2.height !== pixelHeight) {
+      canvas2 = new OffscreenCanvas(pixelWidth, pixelHeight);
+    }
+    const context = canvas2.getContext("2d");
+    context.save();
+    try {
+      context.setTransform(1, 0, 0, 1, 0, 0);
+      context.clearRect(0, 0, pixelWidth, pixelHeight);
+      context.scale(pixelRatio, pixelRatio);
+      draw(context);
+    } finally {
+      context.restore();
+    }
+    return canvas2;
+  }
+  __name(drawScaled, "drawScaled");
+  function getPixels(canvas2) {
+    return canvasSurface(canvas2) ?? canvas2.getContext("2d").getImageData(0, 0, canvas2.width, canvas2.height);
+  }
+  __name(getPixels, "getPixels");
 
   // src/dom-exception.js
   var constants = [
@@ -8176,9 +8192,20 @@ ${value}\r
         if (this.values[component.name] === void 0) {
           this.values[component.name] = getValue(component, component.value);
         }
+        if (component.type === "canvas") {
+          const definition = findDefinition(components, component.name);
+          definition.draw = () => {
+            definition.revision = (definition.revision ?? 0) + 1;
+          };
+        }
       }
       this.#defaults = flattenComponents(getComponents(components));
-      palettes.set(++lastId, { palette: this, scope: null, reported: "" });
+      palettes.set(++lastId, {
+        palette: this,
+        scope: null,
+        reported: "",
+        canvases: /* @__PURE__ */ new Map()
+      });
     }
     // Every component's value back to the one it was defined with.
     reset() {
@@ -8248,6 +8275,26 @@ ${value}\r
       } else if (type === "collapse") {
         definition.collapsed = value;
         entry.reported = JSON.stringify(getState2(id, palette));
+      } else if (type === "resize") {
+        const { width, height, pixelRatio } = value;
+        entry.canvases.set(name, {
+          ...entry.canvases.get(name),
+          width,
+          height,
+          pixelRatio
+        });
+      } else if (type === "pointer") {
+        const state = entry.canvases.get(name) ?? {};
+        const { x: x3, y: y2, modifiers, count } = value;
+        const pointerType = value.type === "move" && state.isPressed ? "drag" : value.type;
+        state.isPressed = value.type === "down" || pointerType === "drag";
+        entry.canvases.set(name, state);
+        call(definition, "onPointer", {
+          type: pointerType,
+          point: new paper.Point(x3, y2),
+          modifiers,
+          count
+        });
       } else if (type === "click") {
         call(definition, "onClick");
         call(definition, "onSelect");
@@ -8258,6 +8305,30 @@ ${value}\r
     }
   }
   __name(handlePaletteEvent, "handlePaletteEvent");
+  function takeCanvas(scope, id, name) {
+    const entry = palettes.get(id);
+    const state = entry?.scope === scope ? entry.canvases.get(name) : null;
+    if (state?.width) {
+      const { width, height, pixelRatio } = state;
+      const definition = findDefinition(entry.palette.components, name);
+      scope.activate();
+      state.canvas = drawScaled(
+        state.canvas,
+        width,
+        height,
+        pixelRatio,
+        (context) => call(definition, "onDraw", {
+          context,
+          size: new paper.Size(width, height),
+          pixelRatio
+        })
+      );
+      return getPixels(state.canvas);
+    } else {
+      return null;
+    }
+  }
+  __name(takeCanvas, "takeCanvas");
   function getEntries(scope) {
     return [...palettes].filter(([, entry]) => entry.scope === scope);
   }
@@ -10311,7 +10382,12 @@ ${value}\r
   }
   setupDialog(globalThis.Dialog ??= {});
   setupShapes(paper.Path);
-  Object.assign(natives, { takePalettes, hasPalettes, handlePaletteEvent });
+  Object.assign(natives, {
+    takePalettes,
+    hasPalettes,
+    handlePaletteEvent,
+    takeCanvas
+  });
   Object.assign(natives, { watchEffects, hasEffects, applyEffect });
   Object.assign(natives, { setupDocuments });
   Object.assign(natives, { setupArtboards, setupSwatches });

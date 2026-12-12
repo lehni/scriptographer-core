@@ -5,6 +5,7 @@ import {
   getValue
 } from './dialog.js'
 import { defineInterfaces } from './define.js'
+import { drawScaled, getPixels } from './overlay.js'
 
 // Scriptographer's `Palette`: `new Palette(title, components, values)` is a
 // panel that stays open while the script runs, with the same components as
@@ -15,7 +16,8 @@ import { defineInterfaces } from './define.js'
 // in the panel.
 
 // The open palettes by their numbers, with the scope of the script that opened
-// them and what was last reported of them:
+// them, what was last reported of them, and the state of their canvas
+// components by name: their sizes, canvases and whether the pointer is down.
 const palettes = new Map()
 let lastId = 0
 
@@ -37,9 +39,21 @@ export class Palette {
       if (this.values[component.name] === undefined) {
         this.values[component.name] = getValue(component, component.value)
       }
+      if (component.type === 'canvas') {
+        // A new `revision` tells the app to take the canvas again:
+        const definition = findDefinition(components, component.name)
+        definition.draw = () => {
+          definition.revision = (definition.revision ?? 0) + 1
+        }
+      }
     }
     this.#defaults = flattenComponents(getComponents(components))
-    palettes.set(++lastId, { palette: this, scope: null, reported: '' })
+    palettes.set(++lastId, {
+      palette: this,
+      scope: null,
+      reported: '',
+      canvases: new Map()
+    })
   }
 
   // Every component's value back to the one it was defined with.
@@ -94,7 +108,8 @@ export function closePalettes(scope) {
 
 // What the user did in palette `id` of the script in `scope`: `change` a
 // component's value, `collapse` a group or open it, `click` a button or menu
-// entry, or `close` it.
+// entry, or `close` it. The app tells a canvas component's size with `resize`,
+// and the pointer in it with `pointer`.
 export function handlePaletteEvent(scope, id, type, name, value) {
   const entry = palettes.get(id)
   if (entry?.scope === scope) {
@@ -124,6 +139,28 @@ export function handlePaletteEvent(scope, id, type, name, value) {
     } else if (type === 'collapse') {
       definition.collapsed = value
       entry.reported = JSON.stringify(getState(id, palette))
+    } else if (type === 'resize') {
+      const { width, height, pixelRatio } = value
+      entry.canvases.set(name, {
+        ...entry.canvases.get(name),
+        width,
+        height,
+        pixelRatio
+      })
+    } else if (type === 'pointer') {
+      const state = entry.canvases.get(name) ?? {}
+      const { x, y, modifiers, count } = value
+      // A move with the button down is a drag:
+      const pointerType =
+        value.type === 'move' && state.isPressed ? 'drag' : value.type
+      state.isPressed = value.type === 'down' || pointerType === 'drag'
+      entry.canvases.set(name, state)
+      call(definition, 'onPointer', {
+        type: pointerType,
+        point: new paper.Point(x, y),
+        modifiers,
+        count
+      })
     } else if (type === 'click') {
       call(definition, 'onClick')
       call(definition, 'onSelect')
@@ -131,6 +168,33 @@ export function handlePaletteEvent(scope, id, type, name, value) {
       palettes.delete(id)
       call(palette, 'onClose')
     }
+  }
+}
+
+// What the canvas component `name` of palette `id` draws at the size the app
+// last told, as `getPixels()` gives it; null before the app told its size.
+export function takeCanvas(scope, id, name) {
+  const entry = palettes.get(id)
+  const state = entry?.scope === scope ? entry.canvases.get(name) : null
+  if (state?.width) {
+    const { width, height, pixelRatio } = state
+    const definition = findDefinition(entry.palette.components, name)
+    scope.activate()
+    state.canvas = drawScaled(
+      state.canvas,
+      width,
+      height,
+      pixelRatio,
+      context =>
+        call(definition, 'onDraw', {
+          context,
+          size: new paper.Size(width, height),
+          pixelRatio
+        })
+    )
+    return getPixels(state.canvas)
+  } else {
+    return null
   }
 }
 

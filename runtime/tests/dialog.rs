@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use scriptographer_runtime::{Engine, PaletteEvent, Runtime};
+use scriptographer_runtime::{Engine, Modifiers, MouseEvent, PaletteEvent, Runtime};
 use serde_json::{Value, json};
 
 /// Runs `script` with dialogs answered by `answers`, in turn. Returns the questions and the output.
@@ -304,6 +304,45 @@ fn groups_hold_components_in_rows_and_sections<E: Engine>() {
     assert_eq!(position["content"][0]["content"][1]["value"], 2, "reset reaches grouped components");
 }
 
+fn canvas_components_draw_and_take_the_pointer<E: Engine>() {
+    let mut runtime = Runtime::<E>::new().unwrap();
+    let scope = runtime.create_scope(400.0, 300.0).unwrap();
+    let script = "globalThis.palette = new Palette('Ramp', {\n\
+            ramp: { type: 'canvas', height: 10,\n\
+                onDraw: function(event) {\n\
+                    console.log('draw', event.size.width, event.size.height, event.pixelRatio)\n\
+                    event.context.fillStyle = '#ff0000'\n\
+                    event.context.fillRect(0, 0, 1, 1)\n\
+                },\n\
+                onPointer: function(event) { console.log(event.type, event.point.x, event.point.y, event.modifiers.shift, event.count) }\n\
+            }\n\
+        })";
+    runtime.execute(&scope, script).unwrap();
+    assert!(runtime.take_canvas(&scope, 1, "ramp").unwrap().is_none(), "nothing to draw before its size is known");
+    let resize = PaletteEvent::Resize { name: "ramp".into(), width: 20.0, height: 10.0, pixel_ratio: 2.0 };
+    runtime.palette_event(&scope, 1, resize).unwrap();
+    let image = runtime.take_canvas(&scope, 1, "ramp").unwrap().unwrap();
+    assert_eq!((image.width(), image.height()), (40, 20), "in device pixels");
+    assert_eq!(image.rgba()[..4], [255, 0, 0, 255], "drawn in points, scaled to the pixel ratio");
+    assert_eq!(image.rgba()[40 * 4 * 3..40 * 4 * 3 + 4], [0, 0, 0, 0]);
+    assert_eq!(runtime.take_output(), ["draw 20 10 2"]);
+    let pointer = |event, count| PaletteEvent::Pointer {
+        name: "ramp".into(),
+        event,
+        point: (5.0, 3.0),
+        modifiers: Modifiers { shift: true, ..Modifiers::default() },
+        count,
+    };
+    for (event, count) in [(MouseEvent::Move, 0), (MouseEvent::Down, 2), (MouseEvent::Move, 0), (MouseEvent::Up, 0)] {
+        runtime.palette_event(&scope, 1, pointer(event, count)).unwrap();
+    }
+    assert_eq!(runtime.take_output(), ["move 5 3 true 0", "down 5 3 true 2", "drag 5 3 true 0", "up 5 3 true 0"]);
+    let revision = |runtime: &mut Runtime<E>| runtime.take_palettes(&scope).unwrap()[0]["components"][0]["revision"].clone();
+    assert_eq!(revision(&mut runtime), Value::Null);
+    runtime.execute(&scope, "palette.components.ramp.draw()").unwrap();
+    assert_eq!(revision(&mut runtime), 1, "draw() tells the host to take it again");
+}
+
 fn palette_menus_and_reset<E: Engine>() {
     let mut runtime = Runtime::<E>::new().unwrap();
     let scope = runtime.create_scope(400.0, 300.0).unwrap();
@@ -338,6 +377,11 @@ macro_rules! engine_tests {
             #[test]
             fn groups_hold_components_in_rows_and_sections() {
                 super::groups_hold_components_in_rows_and_sections::<$engine>();
+            }
+
+            #[test]
+            fn canvas_components_draw_and_take_the_pointer() {
+                super::canvas_components_draw_and_take_the_pointer::<$engine>();
             }
 
             #[test]

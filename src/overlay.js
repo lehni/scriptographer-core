@@ -7,28 +7,47 @@ import { canvasSurface } from './canvas.js'
 
 let overlay = null
 
-// The pixels the handlers drew, as the slot of the canvas, or as `ImageData`
-// in a browser's realm, whose canvases have no slots; null when nothing in the
-// project draws.
+// The pixels the handlers drew, as `getPixels()` gives them; null when nothing
+// in the project draws.
 export function drawOverlay(project, matrix, width, height, pixelRatio) {
-  if (!project.hasDrawHandlers()) {
+  if (project.hasDrawHandlers()) {
+    overlay = drawScaled(overlay, width, height, pixelRatio, context =>
+      project.draw(context, matrix, pixelRatio)
+    )
+    return getPixels(overlay)
+  } else {
     overlay = null
     return null
   }
-  width = Math.round(width * pixelRatio)
-  height = Math.round(height * pixelRatio)
-  if (overlay?.width !== width || overlay.height !== height) {
-    overlay = new OffscreenCanvas(width, height)
+}
+
+// Draws with `draw(context)` in points into `canvas`, cleared, or into a new
+// one when it isn't `width` × `height` points in device pixels. Returns the
+// canvas drawn into.
+export function drawScaled(canvas, width, height, pixelRatio, draw) {
+  const pixelWidth = Math.round(width * pixelRatio)
+  const pixelHeight = Math.round(height * pixelRatio)
+  if (canvas?.width !== pixelWidth || canvas.height !== pixelHeight) {
+    canvas = new OffscreenCanvas(pixelWidth, pixelHeight)
   }
-  const ctx = overlay.getContext('2d')
-  ctx.save()
+  const context = canvas.getContext('2d')
+  context.save()
   try {
-    ctx.setTransform(1, 0, 0, 1, 0, 0)
-    ctx.clearRect(0, 0, width, height)
-    ctx.scale(pixelRatio, pixelRatio)
-    project.draw(ctx, matrix, pixelRatio)
+    context.setTransform(1, 0, 0, 1, 0, 0)
+    context.clearRect(0, 0, pixelWidth, pixelHeight)
+    context.scale(pixelRatio, pixelRatio)
+    draw(context)
   } finally {
-    ctx.restore()
+    context.restore()
   }
-  return canvasSurface(overlay) ?? ctx.getImageData(0, 0, width, height)
+  return canvas
+}
+
+// The pixels of `canvas` as the app takes them: the slot of the canvas, or
+// `ImageData` in a browser's realm, whose canvases have no slots.
+export function getPixels(canvas) {
+  return (
+    canvasSurface(canvas) ??
+    canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height)
+  )
 }

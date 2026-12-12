@@ -1,10 +1,12 @@
 //! Scriptographer's `Palette` (core's `src/palette.js`), a panel that stays open while the script
 //! runs. The host shows the palettes [`Runtime::take_palettes`] reports, and sends what the user
-//! does with [`Runtime::palette_event`].
+//! does with [`Runtime::palette_event`]. It shows what a canvas component draws with
+//! [`Runtime::take_canvas`].
 
 use serde_json::Value as Json;
 
-use crate::{Engine, Error, Runtime, Scope, Value, dialog};
+use crate::overlay::Image;
+use crate::{Engine, Error, Modifiers, MouseEvent, Runtime, Scope, Value, dialog};
 
 /// What the user did in a palette.
 #[derive(Clone, Debug, PartialEq)]
@@ -17,6 +19,12 @@ pub enum PaletteEvent {
     Click(String),
     /// Closed the palette.
     Close,
+    /// Laid out a canvas component at a size in points, with its device pixels per point. The
+    /// host takes the canvas again after each.
+    Resize { name: String, width: f64, height: f64, pixel_ratio: f64 },
+    /// The pointer in a canvas component, at `point` in its points, with the clicks counted on a
+    /// `Down` (2 for a double-click).
+    Pointer { name: String, event: MouseEvent, point: (f64, f64), modifiers: Modifiers, count: u32 },
 }
 
 impl<E: Engine> Runtime<E> {
@@ -43,8 +51,35 @@ impl<E: Engine> Runtime<E> {
             PaletteEvent::Collapse(name, collapsed) => ("collapse", name, Json::Bool(collapsed)),
             PaletteEvent::Click(name) => ("click", name, Json::Null),
             PaletteEvent::Close => ("close", String::new(), Json::Null),
+            PaletteEvent::Resize { name, width, height, pixel_ratio } => {
+                ("resize", name, serde_json::json!({ "width": width, "height": height, "pixelRatio": pixel_ratio }))
+            }
+            PaletteEvent::Pointer { name, event, point, modifiers, count } => {
+                let kind = match event {
+                    MouseEvent::Down => "down",
+                    MouseEvent::Move => "move",
+                    MouseEvent::Up => "up",
+                };
+                let Modifiers { shift, control, alt, meta } = modifiers;
+                let modifiers = serde_json::json!({ "shift": shift, "control": control, "alt": alt, "meta": meta });
+                ("pointer", name, serde_json::json!({ "type": kind, "x": point.0, "y": point.1, "modifiers": modifiers, "count": count }))
+            }
         };
         self.call_bundle("handlePaletteEvent", scope, vec![Json::from(id), Json::from(kind), Json::from(name), value]).map(|_| ())
+    }
+
+    /// What the canvas component `name` of palette `id` draws, at the size the last
+    /// [`PaletteEvent::Resize`] gave it, its `onDraw` run for it. None before that. The host takes
+    /// it after each resize, and when the component's `revision` changes in what
+    /// [`Runtime::take_palettes`] reports.
+    pub fn take_canvas(&mut self, scope: &Scope<E::Handle>, id: u64, name: &str) -> Result<Option<Image>, Error> {
+        self.engine.with_call(|call| {
+            let args = [Value::Js(scope.0.clone()), Value::Number(id as f64), Value::String(name.into())];
+            match crate::call_bundle(call, "takeCanvas", &args)? {
+                Value::Null | Value::Undefined => Ok(None),
+                drawn => Ok(Some(Image::new(crate::bitmap::pixels(call, &drawn)?))),
+            }
+        })
     }
 
     /// Calls the function `name` the bundle gave the runtime with `scope` and `args`, these as

@@ -38,7 +38,12 @@ import { formatError } from './format-error.js'
 import { LocalFile } from './local-file.js'
 import { WorkerLocation, setLocation } from './location.js'
 import { Lock, LockManager } from './locks.js'
-import { handlePaletteEvent, hasPalettes, takePalettes } from './palette.js'
+import {
+  handlePaletteEvent,
+  hasPalettes,
+  takeCanvas,
+  takePalettes
+} from './palette.js'
 import {
   callHandler,
   executeScript,
@@ -202,7 +207,12 @@ if (!globalThis.DOMMatrix) {
 setupDialog((globalThis.Dialog ??= {}))
 setupShapes(paper.Path)
 // What the runtime reports of the palettes, and tells them:
-Object.assign(natives, { takePalettes, hasPalettes, handlePaletteEvent })
+Object.assign(natives, {
+  takePalettes,
+  hasPalettes,
+  handlePaletteEvent,
+  takeCanvas
+})
 // What it watches the scripts' effects with, asks whether they have any with,
 // and draws them with:
 Object.assign(natives, { watchEffects, hasEffects, applyEffect })
