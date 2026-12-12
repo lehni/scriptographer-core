@@ -109,12 +109,16 @@
   function formatError(err) {
     const text = String(err);
     const stack = err?.stack;
-    if (typeof stack !== "string") return text;
-    const frames = (stack.startsWith(text) ? stack.slice(text.length) : stack).split("\n").filter((line) => {
-      const file = getFile(line);
-      return !!file && getFolder(file) !== runtimeFolder;
-    });
-    return [text, ...frames].join("\n");
+    const isParseError = err instanceof SyntaxError && "loc" in err;
+    if (typeof stack === "string" && !isParseError) {
+      const frames = (stack.startsWith(text) ? stack.slice(text.length) : stack).split("\n").filter((line) => {
+        const file = getFile(line);
+        return !!file && getFolder(file) !== runtimeFolder;
+      });
+      return [text, ...frames].join("\n");
+    } else {
+      return text;
+    }
   }
   __name(formatError, "formatError");
   function getFile(frame) {

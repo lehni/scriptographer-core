@@ -448,6 +448,10 @@ fn script_errors_show_the_scripts_own_frames() {
         assert!(frames.lines().any(|frame| frame.contains("at fail ") && frame.contains(&format!("{url}:1:"))), "{error}");
         assert!(frames.lines().last().is_some_and(|frame| frame.contains(&format!("{url}:{line}:"))), "{error}");
     }
+    // A parse error says where it is, without the parser's frames or the import's:
+    std::fs::write(folder.join("broken.js"), "let x = ;").unwrap();
+    let error = runtime.execute(&scope, "Error.stackTraceLimit = 100\nawait import('./broken.js')").unwrap_err().to_string();
+    assert_eq!(error, format!("SyntaxError: Unexpected token (at file://{}:1:9)", folder.join("broken.js").display()));
     std::fs::remove_dir_all(&folder).unwrap();
 }
 

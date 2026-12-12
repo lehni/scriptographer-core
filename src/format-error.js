@@ -2,19 +2,24 @@
 // JavaScriptCore write them. The runtime's own frames are left out: those in
 // the folder of this bundle, which the runtimes keep Paper.js and their own
 // code in, and those without a file, of native code and code the runtimes
-// evaluate.
+// evaluate. A parse error, which PaperScript gives the script's place in its
+// message, has the parser's frames only, wherever the runtime keeps it.
 export function formatError(err) {
   const text = String(err)
   const stack = err?.stack
-  if (typeof stack !== 'string') return text
-  // V8's stack starts with the error, JavaScriptCore's with its first frame:
-  const frames = (stack.startsWith(text) ? stack.slice(text.length) : stack)
-    .split('\n')
-    .filter(line => {
-      const file = getFile(line)
-      return !!file && getFolder(file) !== runtimeFolder
-    })
-  return [text, ...frames].join('\n')
+  const isParseError = err instanceof SyntaxError && 'loc' in err
+  if (typeof stack === 'string' && !isParseError) {
+    // V8's stack starts with the error, JavaScriptCore's with its first frame:
+    const frames = (stack.startsWith(text) ? stack.slice(text.length) : stack)
+      .split('\n')
+      .filter(line => {
+        const file = getFile(line)
+        return !!file && getFolder(file) !== runtimeFolder
+      })
+    return [text, ...frames].join('\n')
+  } else {
+    return text
+  }
 }
 
 // The file of a frame, `at name (file:line:column)` or `name@file:line:column`,
