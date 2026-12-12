@@ -927,6 +927,26 @@ impl<E: Engine> Runtime<E> {
         })
     }
 
+    /// Emits the `change` event of each project of `scope` whose selection or content changed
+    /// since it was last emitted (Paper.js's `project.emitChange()`). The host calls it at the end
+    /// of each unit of work, for the scopes whose projects the unit changed or the host wrote
+    /// into; the handlers' own changes are emitted at the next. Returns whether any changed.
+    pub fn emit_changes(&mut self, scope: &Scope<E::Handle>) -> Result<bool, Error> {
+        self.engine.with_call(|call| {
+            let projects = object(call, &scope.0, "projects")?;
+            let mut has_changed = false;
+            let Value::Number(length) = call.get(&projects, "length")? else {
+                return Ok(false);
+            };
+            for index in 0..length as usize {
+                if let Value::Js(project) = call.get(&projects, &index.to_string())? {
+                    has_changed |= matches!(method(call, &project, "emitChange", &[])?, Value::Bool(true));
+                }
+            }
+            Ok(has_changed)
+        })
+    }
+
     /// Whether the tool of the script in `scope` handles keys: it has `onKeyDown` or `onKeyUp`.
     pub fn has_key_handlers(&mut self, scope: &Scope<E::Handle>) -> Result<bool, Error> {
         self.engine.with_call(|call| {

@@ -112,6 +112,23 @@ fn the_last_run_has_the_tool<E: Engine>() {
     assert_eq!(runtime.take_output(), ["second"]);
 }
 
+/// At the end of each unit of work, the project tells its `change` handlers whether the selection
+/// or the content changed, once.
+fn projects_tell_what_changed<E: Engine>() {
+    let mut runtime = Runtime::<E>::new().unwrap();
+    let scope = runtime.create_scope(800.0, 600.0).unwrap();
+    runtime.execute(&scope, "project.on('change', event => console.log(event.selection, event.content))").unwrap();
+    runtime.emit_changes(&scope).unwrap();
+    runtime.take_output();
+    runtime.execute(&scope, "globalThis.circle = new Path.Circle({ center: [50, 50], radius: 10 })").unwrap();
+    assert!(runtime.emit_changes(&scope).unwrap());
+    assert_eq!(runtime.take_output(), ["false true"]);
+    assert!(!runtime.emit_changes(&scope).unwrap(), "only once");
+    runtime.execute(&scope, "circle.selected = true").unwrap();
+    runtime.emit_changes(&scope).unwrap();
+    assert_eq!(runtime.take_output(), ["true false"]);
+}
+
 /// Stopping a script runs its `onStop` and ends what keeps it running: its tool, palettes, timers
 /// and `onFrame`.
 fn a_stopped_script_leaves_nothing_running<E: Engine>() {
@@ -3142,6 +3159,11 @@ macro_rules! engine_tests {
             #[test]
             fn scriptographer_2_9_shapes_still_work() {
                 super::scriptographer_2_9_shapes_still_work::<$engine>();
+            }
+
+            #[test]
+            fn projects_tell_what_changed() {
+                super::projects_tell_what_changed::<$engine>();
             }
 
             #[test]
