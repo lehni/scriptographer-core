@@ -101,6 +101,8 @@ export function handlePaletteEvent(scope, id, type, name, value) {
       if (component) {
         value = getValue(component, value)
         values[name] = value
+        // The user's value is the same for all that a mixed one stood for:
+        if (definition.mixed) definition.mixed = false
         // The panel shows this value already: only what the handlers change
         // goes back.
         entry.reported = JSON.stringify(getState(id, palette))

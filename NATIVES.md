@@ -82,7 +82,7 @@ Each `OffscreenCanvas`, `ImageBitmap`, `Path2D`, `CanvasGradient` and `CanvasPat
 
 ## Components (palettes and prompts)
 
-`getComponents()` (`src/dialog.js`) gives `{ name, …definition, value }`, without functions, colors as `#rrggbb`. Types: `number` (`min`, `max` or `range`, `fractionDigits`, `steppers`, `increment`, `units`: point, pica, inch, millimeter, centimeter, percent, degree), `slider`/`range`, `boolean`/`checkbox`, `list` (`options`), `color`, `string` (`multiline`, `rows`), `button`, `text`, `ruler`, and in a palette's menu `menu-entry` and `menu-separator`. All take `label`, `visible`, `enabled`, `fullSize`, `toolTip`, `width`, `length`.
+`getComponents()` (`src/dialog.js`) gives `{ name, …definition, value }`, without functions, colors as `#rrggbb`. Types: `number` (`min`, `max` or `range`, `fractionDigits`, `steppers`, `increment`, `units`: point, pica, inch, millimeter, centimeter, percent, degree), `slider`/`range`, `boolean`/`checkbox`, `list` (`options`), `color`, `string` (`multiline`, `rows`), `button`, `text`, `ruler`, and in a palette's menu `menu-entry` and `menu-separator`. All take `label`, `visible`, `enabled`, `fullSize`, `toolTip`, `width`, `length`, and those with values `mixed`: the values it stands for differ, which the app shows as "—" until the user sets one, which clears it.
 
 ## What the bundle gives the app
 

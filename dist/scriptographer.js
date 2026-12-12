@@ -8213,6 +8213,7 @@ ${value}\r
         if (component) {
           value = getValue(component, value);
           values[name] = value;
+          if (definition.mixed) definition.mixed = false;
           entry.reported = JSON.stringify(getState2(id, palette));
           definition.name = name;
           definition.value = value;

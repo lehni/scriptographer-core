@@ -256,6 +256,19 @@ fn what_the_script_changes_in_a_component_shows_too<E: Engine>() {
     assert_eq!(mode["options"], json!(["a", "b", "c"]));
 }
 
+fn a_value_the_user_sets_is_no_longer_mixed<E: Engine>() {
+    let mut runtime = Runtime::<E>::new().unwrap();
+    let scope = runtime.create_scope(400.0, 300.0).unwrap();
+    runtime.execute(&scope, "globalThis.palette = new Palette('P', { width: { type: 'number', value: 10, mixed: true } })").unwrap();
+    assert_eq!(runtime.take_palettes(&scope).unwrap()[0]["components"][0]["mixed"], true);
+    runtime.palette_event(&scope, 1, PaletteEvent::Change("width".into(), json!(20))).unwrap();
+    runtime.execute(&scope, "console.log(palette.components.width.mixed)").unwrap();
+    assert_eq!(runtime.take_output(), ["false"]);
+    assert!(runtime.take_palettes(&scope).unwrap().is_empty(), "the panel shows it already");
+    runtime.execute(&scope, "palette.components.width.mixed = true").unwrap();
+    assert_eq!(runtime.take_palettes(&scope).unwrap()[0]["components"][0]["mixed"], true, "the script mixes it again");
+}
+
 fn palette_menus_and_reset<E: Engine>() {
     let mut runtime = Runtime::<E>::new().unwrap();
     let scope = runtime.create_scope(400.0, 300.0).unwrap();
@@ -282,6 +295,11 @@ fn palette_menus_and_reset<E: Engine>() {
 macro_rules! engine_tests {
     ($module:ident, $engine:ty) => {
         mod $module {
+            #[test]
+            fn a_value_the_user_sets_is_no_longer_mixed() {
+                super::a_value_the_user_sets_is_no_longer_mixed::<$engine>();
+            }
+
             #[test]
             fn palette_menus_and_reset() {
                 super::palette_menus_and_reset::<$engine>();
