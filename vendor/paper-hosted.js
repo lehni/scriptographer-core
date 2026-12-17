@@ -1,5 +1,5 @@
 /*!
- * Paper.js v1.0.0-rc.2 - The Swiss Army Knife of Vector Graphics Scripting.
+ * Paper.js v1.0.0-rc.3 - The Swiss Army Knife of Vector Graphics Scripting.
  * http://paperjs.org/
  *
  * Copyright (c) 2011 - 2026, Jürg Lehni & Jonathan Puckey
@@ -9,7 +9,7 @@
  *
  * All rights reserved.
  *
- * Date: Mon Dec 14 21:43:16 2026 +0100
+ * Date: Thu Dec 17 02:48:14 2026 +0100
  *
  ***
  *
@@ -960,8 +960,7 @@ var paper = (function() {
 	* `resolve(key)`, for definitions that the importer provides.
 	*/
 	function deserialize(json, create, resolve) {
-		const hasDictionary = Array.isArray(json) && json[0]?.[0] === "dictionary";
-		const root = hasDictionary ? json[1] : json;
+		const { definitions, root } = splitDictionary(json);
 		const dictionary = {};
 		function convert(json) {
 			let res = json;
@@ -978,11 +977,14 @@ var paper = (function() {
 			}
 			return res;
 		}
-		if (hasDictionary) {
-			const definitions = json[0][1];
-			for (const key in definitions) dictionary[key] = convert(definitions[key]);
-		}
+		for (const key in definitions) dictionary[key] = convert(definitions[key]);
 		return convert(root);
+	}
+	function splitDictionary(json) {
+		return Array.isArray(json) && json[0]?.[0] === "dictionary" ? {
+			definitions: json[0][1],
+			root: json[1]
+		} : { root: json };
 	}
 	function exportJSON(value, options) {
 		const json = serialize(value, options);
@@ -10537,7 +10539,7 @@ var paper = (function() {
 			const tiles = new Group({ insert: false });
 			if (inverse) {
 				for (const offset of this._getOffsets(inverse._transformBounds(bounds))) tiles.addChild(this._item.clone(false).translate(offset));
-				tiles.transform(matrix);
+				transformItem(tiles, matrix);
 			}
 			return tiles;
 		}
@@ -11050,7 +11052,7 @@ var paper = (function() {
 
 //#endregion
 //#region package.json
-	var version$1 = "1.0.0-rc.2";
+	var version$1 = "1.0.0-rc.3";
 
 //#endregion
 //#region src/scope/PaperScope.ts
@@ -11112,13 +11114,18 @@ var paper = (function() {
 		* @option [settings.hitTolerance=0] {Number} the default tolerance for hit-
 		*     tests, when no value is specified, and for the mouse events of items,
 		*     as a distance in the view, which stays the same at any zoom
+		* @option [settings.transform={}] {Object} the defaults of the options of
+		*     {@link Item#transform(matrix, options)}, `strokes`, `gradients` and
+		*     `patterns`, for all transformations of items that leave them out,
+		*     e.g. `settings.transform.patterns = false`
 		*/
 		settings = {
 			applyMatrix: true,
 			insertItems: true,
 			handleSize: 4,
 			segmentSize: null,
-			hitTolerance: 0
+			hitTolerance: 0,
+			transform: {}
 		};
 		/**
 		* The list of all open projects within the current Paper.js context.
@@ -11391,7 +11398,7 @@ var paper = (function() {
 		* An object constant that can be passed to the constructors of items to
 		* create them without inserting them.
 		*
-		* @private
+		* @internal
 		*/
 		static NO_INSERT = { insert: false };
 		static _itemHandlers = [
@@ -11457,14 +11464,23 @@ var paper = (function() {
 			const hosted = findFeature("hosted");
 			return hosted ? hosted.getCurrentStyle(this, project) : project._currentStyle;
 		}
-		_serialize(options, dictionary) {
+		_serialize(options, dictionary, exclude) {
 			const props = {};
 			const self = this;
+			const { content } = options;
+			const nested = content ? {
+				...options,
+				content: false
+			} : options;
+			const excluded = content && this._hasChildren ? {
+				...exclude,
+				children: true
+			} : exclude;
 			const serializeFields = (fields) => {
 				for (const key in fields) {
 					const isData = key === "data";
 					const value = isData ? this._data ?? {} : self[key];
-					if (!equals(value, fields[key])) props[key] = serialize(value, options, !isData, dictionary);
+					if (!excluded?.[key] && !equals(value, fields[key])) props[key] = serialize(value, nested, !isData, dictionary);
 				}
 			};
 			serializeFields(this._serializeFields);
@@ -11709,10 +11725,9 @@ var paper = (function() {
 		* path.selected = true; // Select the path
 		*/
 		get selected() {
-			return this._selectChildren && this._children.some((child) => child.selected) || !!(this._selection & ItemSelection.ITEM);
+			return !!(this._selection & ItemSelection.ITEM);
 		}
 		set selected(selected) {
-			if (this._selectChildren) for (const child of this._children) child.selected = selected;
 			this._changeSelection(ItemSelection.ITEM, selected);
 		}
 		/**
@@ -12839,8 +12854,12 @@ var paper = (function() {
 		*     imported item added as its child, or `null` if it can't have children
 		*/
 		importJSON(json) {
+			return this._importJSON(json);
+		}
+		_importJSON(json, exclude) {
 			const data = typeof json === "string" ? JSON.parse(json) : json;
-			const props = data?.[0] === this.className && data[1];
+			const { root } = splitDictionary(data);
+			const props = root?.[0] === this.className && root[1];
 			if (isPlainObject(props)) {
 				const item = new this.constructor(Item.NO_INSERT);
 				const fields = {
@@ -12850,11 +12869,11 @@ var paper = (function() {
 				const defaults = {};
 				const self = this;
 				const other = item;
-				for (const key in fields) if (!(key in props) && !equals(self[key], other[key])) defaults[key] = other[key];
+				for (const key in fields) if (!(key in props) && !exclude?.[key] && !equals(self[key], other[key])) defaults[key] = other[key];
 				this.set(defaults);
 			}
 			const hosting = this._project._hosting;
-			const result = importJSONInto(data, this, hosting && ((key) => hosting.getDefinition(key)));
+			const result = importJSONInto(data, this, hosting && ((key) => hosting.getDefinition(key)), exclude);
 			return result !== this ? this.addChild(result) : result;
 		}
 		/**
@@ -13421,6 +13440,10 @@ var paper = (function() {
 		* that keep their matrix draw all their content through it, so their
 		* strokes scale along, unless {@link #strokeScaling} is `false`.
 		*
+		* The options that are left out take their values from `settings.transform`
+		* of {@link PaperScope#settings}, also in everything else that transforms
+		* items, such as {@link #scale(scale)} or setting {@link #position}.
+		*
 		* @param matrix the matrix by which the item shall be transformed
 		* @param [options] controls what the transformation includes
 		* @option [options.strokes=false] {Boolean} whether to scale the
@@ -13437,7 +13460,11 @@ var paper = (function() {
 		* path.transform(new Matrix().scale(2, path.position), { strokes: true });
 		*/
 		transform(matrix, options) {
-			return transformItem(this, matrix, options);
+			const { transform } = this._project._scope.settings;
+			return transformItem(this, matrix, options ? {
+				...transform,
+				...options
+			} : transform);
 		}
 		_transformContent(matrix, options) {
 			const children = this._children;
@@ -14032,7 +14059,6 @@ var paper = (function() {
 				_clipMask: false,
 				_selection: 0,
 				_selectBounds: true,
-				_selectChildren: false,
 				_serializeFields: {
 					name: null,
 					applyMatrix: null,
@@ -14106,12 +14132,12 @@ var paper = (function() {
 	function importJSON(json) {
 		return importJSONInto(json);
 	}
-	function importJSONInto(json, target, resolve) {
+	function importJSONInto(json, target, resolve, exclude) {
 		return deserialize(typeof json === "string" ? JSON.parse(json) : json, (ctor, args, isRoot) => {
 			if (isRoot && target?.constructor === ctor) {
 				const item = target;
 				target = null;
-				return item.set(args[0]);
+				return item.set(args[0], exclude);
 			}
 			const isLayer = ctor === Layer || ctor.prototype instanceof Layer;
 			if (args.length === 1 && ctor.prototype instanceof Item && !isLayer && isPlainObject(args[0])) args[0].insert = false;
@@ -14207,7 +14233,7 @@ var paper = (function() {
 			const clipItem = this._getClipItem();
 			const matrix = this._matrix;
 			if (clipItem) clipItem.clipMask = false;
-			if (!matrix.isIdentity()) for (const child of children) child.transform(matrix);
+			if (!matrix.isIdentity()) for (const child of children) transformItem(child, matrix);
 			return this.replaceWith(...children) ? children : null;
 		}
 		/**
@@ -14294,14 +14320,22 @@ var paper = (function() {
 			this._buffer = null;
 			this._changed(Change.ATTRIBUTE);
 		}
+		get selected() {
+			return this._children.some((child) => child.selected) || super.selected;
+		}
+		set selected(selected) {
+			for (const child of this._children) child.selected = selected;
+			super.selected = selected;
+		}
 		_remove(options) {
 			this._buffer = null;
 			return super._remove(options);
 		}
 		_serialize(options, dictionary) {
-			const json = super._serialize(options, dictionary);
-			if (!this._isolated) delete json[1].isolated;
-			return json;
+			return super._serialize(options, dictionary, {
+				isolated: !this._isolated,
+				selected: !super.selected
+			});
 		}
 		_getBounds(matrix, options) {
 			const clipItem = this._getClipItem();
@@ -14350,7 +14384,6 @@ var paper = (function() {
 			Object.assign(this.prototype, {
 				_hasChildren: true,
 				_selectBounds: false,
-				_selectChildren: true,
 				_serializeFields: {
 					...Item.prototype._serializeFields,
 					isolated: false,
@@ -16868,12 +16901,15 @@ var paper = (function() {
 			return this._drawCount > 0 || Item._drawCount > 0 || Object.values(this._selectionItems).some((item) => item.responds("drawselection"));
 		}
 		draw(ctx, matrix, pixelRatio, view, update) {
-			const hosting = this._hosting;
-			if (hosting && !hosting.shouldDrawItems) return hosting.draw(ctx, matrix, pixelRatio, !view);
 			const steps = this._drawSteps(ctx, matrix, pixelRatio, view, update);
 			while (!steps.next().done);
 		}
 		*_drawSteps(ctx, matrix, pixelRatio, view, update, count) {
+			const hosting = this._hosting;
+			if (hosting && !hosting.shouldDrawItems) {
+				hosting.draw(ctx, matrix, pixelRatio, !view);
+				return;
+			}
 			const state = createDrawState(++this._updateVersion);
 			ctx.save();
 			matrix.applyToContext(ctx);
@@ -17735,7 +17771,7 @@ var paper = (function() {
 			sx = nx;
 			sy = ny;
 		}
-		item.transform(new Matrix().translate(rect.center.subtract(getStrokeBounds(sx, sy).center)).append(getMatrix(sx, sy)));
+		transformItem(item, new Matrix().translate(rect.center.subtract(getStrokeBounds(sx, sy).center)).append(getMatrix(sx, sy)));
 	}
 	/**
 	* Sets up a boundsCache structure that keeps track of items that keep
@@ -20574,7 +20610,7 @@ var paper = (function() {
 				insert: false
 			}), options);
 			result.dashArray = [];
-			if (isScaling) result.transform(this._matrix);
+			if (isScaling) transformItem(result, this._matrix);
 			return result;
 		}
 		static {
@@ -22773,7 +22809,7 @@ var paper = (function() {
 		let result;
 		if (!item._children && (isScaling || item._matrix.isIdentity()) && Object.values(strokeOptions).every((value) => value == null)) result = item._getStrokeOutline().clone({ insert: false });
 		else result = outlinePaths(isScaling ? getLocalCopy(item) : getAppliedCopy(item), getStrokeOptions(item, strokeOptions));
-		if (isScaling) result.transform(item._matrix);
+		if (isScaling) transformItem(result, item._matrix);
 		result = placeResult(item, result, { insert });
 		result.fillColor = item.strokeColor;
 		result.strokeColor = null;
@@ -26592,6 +26628,7 @@ var paper = (function() {
 	const shiftEpsilon = 1e-6;
 	const sliceTime = 5;
 	const sliceCount = 32;
+	const maxAhead = .125;
 	/**
 	* @private
 	*/
@@ -26614,7 +26651,9 @@ var paper = (function() {
 		}
 		remove() {
 			this._context.restore();
-			this.#releaseKept(true);
+			this.#dropOverview();
+			this.#releaseKept();
+			this.#spares.splice(0).forEach(releaseCanvas);
 			this._overlay?.remove();
 			this._overlay = null;
 			return super.remove();
@@ -26658,7 +26697,8 @@ var paper = (function() {
 			if (project && !project._hosting) project.emitChange();
 			const hasChanges = !!force || this._updateAll || this._updateItems.size > 0 || this._updateAreas.length > 0;
 			if (project && this._fastZoom && this._partialUpdate && !hasChanges && (this._kept || this._drawnMatrix)) return this.#updateFast(project);
-			this.#dropNext(hasChanges);
+			this.#dropNext();
+			if (hasChanges) this.#dropOverview();
 			this._updateAll ||= !!this._kept;
 			const ctx = this._context;
 			const size = this._viewSize;
@@ -26672,14 +26712,120 @@ var paper = (function() {
 				return isMoved;
 			}
 			if (project && force) project._bufferVersion++;
-			const matrix = this._matrix;
-			const ratio = this._pixelRatio;
-			let parts = clips;
 			if (!clips) {
 				ctx.clearRect(0, 0, size.width + 1, size.height + 1);
 				this.#releaseKept();
-				if (update && project._needsPieces) parts = splitClip(new Rectangle(size), ratio);
-				if (project) project._needsPieces = false;
+			}
+			if (project) {
+				const steps = this.#drawSteps(project, ctx, this._matrix, update);
+				while (!steps.next().done);
+			}
+			if (!clips) releaseLargeCanvases();
+			this._needsUpdate = false;
+			this.#drawOverlay(true);
+			return true;
+		}
+		#isMoved = false;
+		#next = null;
+		#overview = null;
+		#updates = 8;
+		#shown = null;
+		#spares = [];
+		#updateFast(project) {
+			const matrix = this._matrix;
+			let kept = this._kept ??= this.#copyPicture();
+			const overview = this.#overview ??= this.#startOverview(project);
+			if (!overview?.steps && !this.#next && !matrix.equals(kept.matrix)) this.#next = this.#startPicture(project, this.#getNextMatrix(kept));
+			const drawing = overview?.steps ? overview : this.#next;
+			let isChanged = !this.#shown?.equals(matrix);
+			if (drawing) {
+				const end = performance.now() + sliceTime;
+				let isDone;
+				do
+					isDone = !!drawing.steps.next().done;
+				while (!isDone && performance.now() < end);
+				drawing.updates++;
+				if (isDone) {
+					drawing.steps = null;
+					if (drawing === this.#next) {
+						this.#spares.push(kept.ctx);
+						kept = this._kept = drawing;
+						this.#updates = drawing.updates;
+						this.#next = null;
+					}
+					isChanged = true;
+				}
+			}
+			if (isChanged) {
+				this.#showPictures(kept, overview);
+				this.#shown = matrix.clone();
+			}
+			const isPending = !!this.#next || !!overview?.steps || !matrix.equals(kept.matrix);
+			this._needsUpdate = isPending;
+			if (isPending && !this._requested && this._autoUpdate) this.requestUpdate();
+			this.#drawOverlay(isChanged);
+			return isChanged;
+		}
+		#getNextMatrix(kept) {
+			const matrix = this._matrix;
+			const { a, tx, ty } = matrix.appended(kept.from.inverted());
+			return a < .999999 ? matrix.clone().scale(max$1(a ** (2 * this.#updates / kept.updates), maxAhead), matrix.inverseTransform(new Point(tx / (1 - a), ty / (1 - a)))) : matrix.clone();
+		}
+		#startPicture(project, matrix) {
+			const ctx = this.#takeCanvas();
+			ctx.scale(this._pixelRatio, this._pixelRatio);
+			const update = {
+				areas: [matrix.inverted()._transformBounds(new Rectangle(this._viewSize))],
+				isMoved: true,
+				padding: this._getPadding(matrix)
+			};
+			return {
+				ctx,
+				matrix,
+				from: this._matrix.clone(),
+				updates: 0,
+				steps: this.#drawSteps(project, ctx, matrix, update, sliceCount)
+			};
+		}
+		#showPictures(kept, overview) {
+			const ratio = this._pixelRatio;
+			const matrix = this._matrix;
+			const ctx = this._context;
+			const getPlace = (picture) => {
+				const { a, tx, ty } = matrix.appended(picture.matrix.inverted());
+				return {
+					a,
+					x: tx * ratio,
+					y: ty * ratio
+				};
+			};
+			const draw = (picture) => {
+				const { a, x, y } = getPlace(picture);
+				ctx.setTransform(a, 0, 0, a, x, y);
+				ctx.drawImage(picture.ctx.canvas, 0, 0);
+			};
+			ctx.save();
+			ctx.globalCompositeOperation = "copy";
+			const isCovered = matrix.a >= kept.matrix.a * .999999;
+			if (overview && !overview.steps && !isCovered) {
+				draw(overview);
+				const { width, height } = this._element;
+				const { a, x, y } = getPlace(kept);
+				const left = ceil(x);
+				const top = ceil(y);
+				ctx.setTransform(1, 0, 0, 1, 0, 0);
+				ctx.clearRect(left, top, floor(x + a * width) - left, floor(y + a * height) - top);
+				ctx.globalCompositeOperation = "source-over";
+			}
+			draw(kept);
+			ctx.restore();
+		}
+		*#drawSteps(project, ctx, matrix, update, count) {
+			const ratio = this._pixelRatio;
+			let parts = update?.clips;
+			if (!parts) {
+				if (update && project._needsPieces) parts = splitClip(new Rectangle(this._viewSize), ratio);
+				project._needsPieces = false;
 			}
 			if (parts) {
 				const { isMoved, padding } = update;
@@ -26690,153 +26836,46 @@ var paper = (function() {
 					ctx.beginPath();
 					ctx.rect(x, y, width, height);
 					ctx.clip();
-					if (clips) ctx.clearRect(x, y, width, height);
-					project.draw(ctx, matrix, ratio, this, {
+					ctx.clearRect(x, y, width, height);
+					yield* project._drawSteps(ctx, matrix, ratio, this, {
 						areas: [inverse._transformBounds(clip)],
 						clip,
 						isMoved,
 						padding
-					});
+					}, count);
 					ctx.restore();
 				}
-			} else project?.draw(ctx, matrix, ratio, this, update);
-			if (!clips) releaseLargeCanvases();
-			this._needsUpdate = false;
-			this.#drawOverlay(true);
-			return true;
-		}
-		#isMoved = false;
-		#next = null;
-		#updates = 8;
-		#from = null;
-		#shown = null;
-		#overview = null;
-		#spares = [];
-		#updateFast(project) {
-			const ratio = this._pixelRatio;
-			const matrix = this._matrix;
-			let kept = this._kept ??= this.#copyPicture();
-			const isCovered = matrix.a >= kept.matrix.a * .999999;
-			const overview = this.#overview ??= this.#startOverview(project);
-			if (!overview?.steps && !this.#next && !matrix.equals(kept.matrix)) {
-				const ctx = this.#takeCanvas();
-				ctx.scale(ratio, ratio);
-				const drawn = matrix.clone();
-				const from = this.#from;
-				const { a, tx, ty } = matrix.appended((from ?? kept.matrix).inverted());
-				if (a < .999999) {
-					const center = new Point(tx / (1 - a), ty / (1 - a));
-					drawn.scale(max$1(from ? a * a : a ** (2 * this.#updates), .125), matrix.inverseTransform(center));
-				}
-				this.#next = {
-					ctx,
-					matrix: drawn,
-					from: matrix.clone(),
-					updates: 0,
-					steps: this.#drawPicture(project, ctx, drawn)
-				};
-			}
-			const next = this.#next;
-			const steps = overview?.steps ?? next?.steps;
-			if (next && !overview?.steps) next.updates++;
-			let isChanged = !this.#shown?.equals(matrix);
-			if (steps) {
-				const end = performance.now() + sliceTime;
-				let isDone;
-				do
-					isDone = !!steps.next().done;
-				while (!isDone && performance.now() < end);
-				if (isDone) {
-					if (overview?.steps) overview.steps = null;
-					else if (next) {
-						this.#spares.push(kept.ctx);
-						kept = this._kept = next;
-						this.#from = next.from;
-						this.#updates = next.updates;
-						this.#next = null;
-					}
-					isChanged = true;
-				}
-			}
-			if (isChanged) {
-				const ctx = this._context;
-				const { width, height } = this._element;
-				const show = (picture, isOver = false) => {
-					const { a, tx, ty } = matrix.appended(picture.matrix.inverted());
-					const x = tx * ratio;
-					const y = ty * ratio;
-					if (isOver) {
-						ctx.setTransform(1, 0, 0, 1, 0, 0);
-						ctx.clearRect(ceil(x), ceil(y), floor(x + a * width) - ceil(x), floor(y + a * height) - ceil(y));
-					}
-					ctx.setTransform(a, 0, 0, a, x, y);
-					ctx.globalCompositeOperation = isOver ? "source-over" : "copy";
-					ctx.drawImage(picture.ctx.canvas, 0, 0);
-				};
-				const isUnder = !!overview && !overview.steps && !isCovered;
-				ctx.save();
-				if (isUnder) show(overview);
-				show(kept, isUnder);
-				ctx.restore();
-				this.#shown = matrix.clone();
-			}
-			const isPending = !!this.#next || !!overview?.steps || !matrix.equals(kept.matrix);
-			this._needsUpdate = isPending;
-			if (isPending && !this._requested && this._autoUpdate) this.requestUpdate();
-			this.#drawOverlay(isChanged);
-			return isChanged;
-		}
-		*#drawPicture(project, ctx, matrix) {
-			const ratio = this._pixelRatio;
-			const view = new Rectangle(this._viewSize);
-			const inverse = matrix.inverted();
-			const padding = this._getPadding(matrix);
-			const clips = project._needsPieces ? splitClip(view, ratio) : [null];
-			project._needsPieces = false;
-			for (const clip of clips) {
-				ctx.save();
-				if (clip) {
-					ctx.beginPath();
-					ctx.rect(clip.x, clip.y, clip.width, clip.height);
-					ctx.clip();
-				}
-				yield* project._drawSteps(ctx, matrix, ratio, this, {
-					areas: [inverse._transformBounds(clip ?? view)],
-					clip: clip ?? void 0,
-					isMoved: true,
-					padding
-				}, sliceCount);
-				ctx.restore();
-			}
+			} else yield* project._drawSteps(ctx, matrix, ratio, this, update, count);
 		}
 		#startOverview(project) {
 			const { width, height } = this._viewSize;
+			const content = this.#getContent(project);
+			if (content) {
+				const scale = min$2(width / content.width, height / content.height, this._matrix.a);
+				const { x, y } = content.center;
+				const matrix = this._matrix.clone().set(scale, 0, 0, scale, width / 2 - scale * x, height / 2 - scale * y);
+				return this.#startPicture(project, matrix);
+			}
+			return null;
+		}
+		#getContent(project) {
 			let content;
 			for (const layer of project._children) {
 				const bounds = layer.getPreviewBounds();
 				if (!bounds.isEmpty()) content = content?.unite(bounds) ?? bounds;
 			}
-			if (content) {
-				const scale = min$2(width / content.width, height / content.height, this._matrix.a);
-				const { x, y } = content.center;
-				const matrix = this._matrix.clone().set(scale, 0, 0, scale, width / 2 - scale * x, height / 2 - scale * y);
-				const ctx = this.#takeCanvas();
-				ctx.scale(this._pixelRatio, this._pixelRatio);
-				return {
-					ctx,
-					matrix,
-					steps: this.#drawPicture(project, ctx, matrix)
-				};
-			}
-			return null;
+			return content;
 		}
 		#copyPicture() {
 			const ctx = this.#takeCanvas();
 			ctx.drawImage(this._element, 0, 0);
-			this.#from = null;
+			const matrix = this._drawnMatrix;
 			return {
 				ctx,
-				matrix: this._drawnMatrix
+				matrix,
+				from: matrix,
+				updates: 1,
+				steps: null
 			};
 		}
 		#takeCanvas() {
@@ -26853,28 +26892,27 @@ var paper = (function() {
 				height
 			});
 		}
-		#dropNext(all = false) {
-			const next = this.#next;
-			if (next) {
-				next.steps.return(void 0);
-				this.#spares.push(next.ctx);
-				this.#next = null;
-			}
-			const overview = this.#overview;
-			if (overview && (all || overview.steps)) {
-				overview.steps?.return(void 0);
-				this.#spares.push(overview.ctx);
-				this.#overview = null;
-			}
+		#dropNext() {
+			this.#dropPicture(this.#next);
+			this.#next = null;
+			if (this.#overview?.steps) this.#dropOverview();
 			this.#shown = null;
 		}
-		#releaseKept(all = false) {
-			this.#dropNext(all);
-			if (this._kept) {
-				this.#spares.push(this._kept.ctx);
-				this._kept = null;
+		#dropOverview() {
+			this.#dropPicture(this.#overview);
+			this.#overview = null;
+		}
+		#dropPicture(picture) {
+			if (picture) {
+				picture.steps?.return(void 0);
+				this.#spares.push(picture.ctx);
 			}
-			this.#spares.splice(all ? 0 : 3).forEach(releaseCanvas);
+		}
+		#releaseKept() {
+			this.#dropNext();
+			this.#dropPicture(this._kept);
+			this._kept = null;
+			this.#spares.splice(3).forEach(releaseCanvas);
 		}
 		_movePicture(matrix, drawn) {
 			const ratio = this._pixelRatio;
@@ -26889,11 +26927,7 @@ var paper = (function() {
 			const top = getStart(ty * ratio);
 			const right = getEnd((tx + width) * ratio, element.width);
 			const bottom = getEnd((ty + height) * ratio, element.height);
-			let content;
-			for (const layer of this._project._children) {
-				const bounds = layer.getPreviewBounds();
-				if (!bounds.isEmpty()) content = content?.unite(bounds) ?? bounds;
-			}
+			const content = this.#getContent(this._project);
 			if (content) {
 				const getArea = ({ width, height }) => max$1(width, 0) * max$1(height, 0);
 				const shown = matrix._transformBounds(content).scale(ratio, [0, 0]).intersect(0, 0, element.width, element.height);
@@ -28935,7 +28969,7 @@ var paper = (function() {
 			const rect = new Rectangle(convertValue(viewBox, "array"));
 			matrix.scale(tile.size.divide(rect.size)).translate(rect.point.negate());
 		}
-		item.transform(matrix);
+		transformItem(item, matrix);
 		const content = tile.contains(item.strokeBounds) ? item : new Group({
 			children: [Path.rectangle(tile), item],
 			clipped: true,
@@ -29134,7 +29168,8 @@ var paper = (function() {
 					case "skewY": matrix.skew(0, v[0]);
 				}
 			}
-			item.transform(matrix);
+			if (item instanceof Item) transformItem(item, matrix);
+			else item.transform(matrix);
 		}
 	}
 	function applyClipMask(item, value, name, node, styles, options) {
@@ -29255,7 +29290,7 @@ var paper = (function() {
 					clip.clipMask = true;
 					item.addChild(clip);
 				}
-				item.transform(new Matrix().scale(size?.divide(rect.size) ?? 1).translate(rect.point.negate()));
+				transformItem(item, new Matrix().scale(size?.divide(rect.size) ?? 1).translate(rect.point.negate()));
 			}
 		}
 	});
@@ -29412,7 +29447,7 @@ var paper = (function() {
 					children: others,
 					insert: false
 				}));
-				if (!matrix.isIdentity()) for (const layer of layers) layer.transform(matrix);
+				if (!matrix.isIdentity()) for (const layer of layers) transformItem(layer, matrix);
 			}
 		}
 		return layers;
@@ -29594,6 +29629,7 @@ var paper = (function() {
 	var DocumentHosting = class {
 		host;
 		project;
+		hasDocument;
 		shouldDrawItems;
 		itemsByKey = {};
 		definitionsByKey = {};
@@ -29601,10 +29637,11 @@ var paper = (function() {
 		constructor(project, host) {
 			this.host = host;
 			this.project = project;
+			this.hasDocument = !!host.getChildren;
 			this.shouldDrawItems = !!host.draw;
 			project._hosting = this;
 			if (!this.shouldDrawItems) project._view.autoUpdate = false;
-			whileLoading(project, () => {
+			if (this.hasDocument) whileLoading(project, () => {
 				this.setChildren(project, host.getChildren(null));
 				project._activeLayer = project._children[0] ?? null;
 			});
@@ -29685,7 +29722,7 @@ var paper = (function() {
 			setReordered(item);
 		}
 		watchData(item) {
-			if (item._key != null && !isLoading && !this.dataItems.has(item)) this.dataItems.set(item, getDataJSON(item));
+			if ((item._key != null || !this.hasDocument) && !isLoading && !this.dataItems.has(item)) this.dataItems.set(item, getDataJSON(item));
 		}
 		hasChanges() {
 			const { project } = this;
@@ -29693,7 +29730,7 @@ var paper = (function() {
 		}
 		takeChanges(take) {
 			const { project, dataItems } = this;
-			if (project._changes) for (const [item, taken] of dataItems) if (item._project !== project) dataItems.delete(item);
+			if (project._changes) for (const [item, taken] of dataItems) if (item._project !== project || !this.hasDocument && !item.isInserted()) dataItems.delete(item);
 			else {
 				const json = getDataJSON(item);
 				if (json !== taken) {
@@ -29714,7 +29751,7 @@ var paper = (function() {
 			let definition = definitionsByKey[key];
 			if (!definition) {
 				whileLoading(this.project, () => {
-					const json = this.host.getDefinition(key);
+					const json = this.host.getDefinition?.(key);
 					const loaded = json && this.importJSON(json);
 					if (!loaded) throw new Error(`Unknown host definition: '${key}'.`);
 					loaded._key = key;
@@ -29725,36 +29762,40 @@ var paper = (function() {
 			return definition;
 		}
 		getDefinitions(ctor) {
-			return this.host.getDefinitionKeys(ctor.prototype.className).map((key) => this.getDefinition(key)).concat(this.getNewDefinitions().filter((definition) => definition instanceof ctor));
+			return (this.host.getDefinitionKeys?.(ctor.prototype.className) ?? []).map((key) => this.getDefinition(key)).concat(this.getNewDefinitions().filter((definition) => definition instanceof ctor));
 		}
 		getNewDefinitions() {
 			const changes = this.project._changes ?? [];
+			const { hasDocument } = this;
 			const definitions = [];
 			const ids = /* @__PURE__ */ new Set();
 			function addDefinition(definition) {
 				if (definition && definition._key == null && !ids.has(definition._id)) {
 					ids.add(definition._id);
-					if (definition instanceof ItemDefinition) addDefinitions(definition._item);
+					if (definition instanceof ItemDefinition) addDefinitions(definition._item, true);
 					definitions.push(definition);
 				}
 			}
-			function addDefinitions(item) {
+			function isNewItem(item, isInserted) {
+				return hasDocument ? item._key == null : isInserted;
+			}
+			function addDefinitions(item, isNew) {
 				if (!item._shell) {
 					addDefinition(item._definition);
 					for (const color of getColors(item, true)) {
 						addDefinition(color.type === "pattern" ? color.pattern : null);
 						addDefinition(color.swatch);
 					}
-					if (item._key == null && item._children) item._children.forEach(addDefinitions);
+					if (isNew && item._children) for (const child of item._children) addDefinitions(child, isNewItem(child, true));
 				}
 			}
-			for (const { item, definition } of changes) if (item) {
-				if (item.isInserted()) addDefinitions(item);
-			} else if (definition instanceof ItemDefinition && definition._key != null) addDefinitions(definition._item);
+			for (const { item, definition, flags } of changes) if (item) {
+				if (item.isInserted()) addDefinitions(item, isNewItem(item, !!(flags & ChangeFlag.INSERTION)));
+			} else if (definition instanceof ItemDefinition && definition._key != null) addDefinitions(definition._item, true);
 			return definitions;
 		}
 		reloadDefinition(definition) {
-			const json = this.host.getDefinition(definition._key);
+			const json = this.host.getDefinition?.(definition._key);
 			if (definition instanceof SwatchDefinition) {
 				const loaded = json ? this.importJSON(json) : new SwatchDefinition();
 				if (loaded.gradient) definition.gradient = loaded.gradient.clone();
@@ -29773,13 +29814,34 @@ var paper = (function() {
 			const { itemsByKey } = this;
 			let item = itemsByKey[key];
 			if (!item || !item.isInserted()) {
-				for (const ancestorKey of this.host.getAncestorKeys(key) ?? []) {
+				for (const ancestorKey of this.host.getAncestorKeys?.(key) ?? []) {
 					const ancestor = itemsByKey[ancestorKey];
 					if (ancestor) ancestor.children;
 				}
 				item = itemsByKey[key];
 			}
 			return item?.isInserted() ? item : null;
+		}
+		exportContent(item, options) {
+			const json = serialize(item, {
+				...options,
+				content: true
+			});
+			return options?.asString === false ? json : JSON.stringify(json);
+		}
+		importContent(item, json) {
+			const data = typeof json === "string" ? JSON.parse(json) : json;
+			whileLoading(this.project, () => {
+				if (item._hasChildren) {
+					const { root } = splitDictionary(data);
+					item._changeSelection(ItemSelection.ITEM, !!root[1].selected);
+					item._importJSON(data, {
+						children: true,
+						selected: true
+					});
+				} else item._importJSON(data);
+			});
+			if (this.dataItems.has(item)) this.dataItems.set(item, getDataJSON(item));
 		}
 		load(item) {
 			whileLoading(this.project, () => this.loadContent(item));
@@ -30231,6 +30293,16 @@ var paper = (function() {
 		},
 		getItemByKey(key) {
 			return getHosting(this)?.getItemByKey(key) ?? null;
+		},
+		exportContent(item, options) {
+			const hosting = getHosting(this);
+			if (!hosting) throw new Error("Unable to export content in a project without a host.");
+			return hosting.exportContent(item, options);
+		},
+		importContent(item, json) {
+			const hosting = getHosting(this);
+			if (!hosting) throw new Error("Unable to import content in a project without a host.");
+			hosting.importContent(item, json);
 		},
 		hasDrawHandlers() {
 			return this._hasDrawHandlers() || !!this._scope.tool?.responds("draw");
