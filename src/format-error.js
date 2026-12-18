@@ -2,29 +2,26 @@
 // JavaScriptCore write them. The runtime's own frames are left out: those in
 // the folder of this bundle, which the runtimes keep Paper.js and their own
 // code in, and those without a file, of native code and code the runtimes
-// evaluate. JavaScriptCore leaves the scripts' code out of its stacks, and
-// gives the place of the error on the error itself instead. A parse error,
-// which PaperScript gives the script's place in its message, has the parser's
-// frames only, wherever the runtime keeps it.
+// evaluate. A parse error, which PaperScript gives the script's place in its
+// message, has the parser's frames only, wherever the runtime keeps it.
 export function formatError(err) {
   const text = String(err)
   const stack = err?.stack
   const isParseError = err instanceof SyntaxError && 'loc' in err
   if (typeof stack === 'string' && !isParseError) {
     // V8's stack starts with the error, JavaScriptCore's with its first frame:
-    const frames = (stack.startsWith(text) ? stack.slice(text.length) : stack)
-      .split('\n')
-      .filter(line => {
-        const file = getFile(line)
-        return !!file && getFolder(file) !== runtimeFolder
-      })
+    const lines = (
+      stack.startsWith(text) ? stack.slice(text.length) : stack
+    ).split('\n')
+    const frames = lines.filter(line => {
+      const file = getFile(line)
+      return !!file && getFolder(file) !== runtimeFolder
+    })
+    // The place that JavaScriptCore gives on the error, of the innermost frame,
+    // which its stack leaves out for evaluated code:
     const { sourceURL, line, column } = err
-    if (
-      !frames.length &&
-      sourceURL &&
-      getFolder(sourceURL) !== runtimeFolder
-    ) {
-      frames.push(`@${sourceURL}:${line}:${column}`)
+    if (sourceURL && !lines.some(frame => getFile(frame) === sourceURL)) {
+      frames.unshift(`@${sourceURL}:${line}:${column}`)
     }
     return [text, ...frames].join('\n')
   } else {

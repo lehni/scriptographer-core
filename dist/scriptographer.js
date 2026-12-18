@@ -111,13 +111,14 @@
     const stack = err?.stack;
     const isParseError = err instanceof SyntaxError && "loc" in err;
     if (typeof stack === "string" && !isParseError) {
-      const frames = (stack.startsWith(text) ? stack.slice(text.length) : stack).split("\n").filter((line2) => {
+      const lines = (stack.startsWith(text) ? stack.slice(text.length) : stack).split("\n");
+      const frames = lines.filter((line2) => {
         const file = getFile(line2);
         return !!file && getFolder(file) !== runtimeFolder;
       });
       const { sourceURL, line, column } = err;
-      if (!frames.length && sourceURL && getFolder(sourceURL) !== runtimeFolder) {
-        frames.push(`@${sourceURL}:${line}:${column}`);
+      if (sourceURL && !lines.some((frame) => getFile(frame) === sourceURL)) {
+        frames.unshift(`@${sourceURL}:${line}:${column}`);
       }
       return [text, ...frames].join("\n");
     } else {

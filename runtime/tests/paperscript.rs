@@ -267,16 +267,21 @@ fn script_errors_are_returned<E: Engine>() {
 }
 
 /// JavaScriptCore's errors leave the scripts' code out of their stacks and give its place on the
-/// error, which the console shows as its frame. The engines here have no such errors, so the script
-/// gives its error that shape.
+/// error, which the console shows as their innermost frame, ahead of their callers'. The engines here
+/// have no such errors, so the script gives its errors that shape.
 fn script_errors_show_their_place_without_frames<E: Engine>() {
     let mut runtime = Runtime::<E>::new().unwrap();
     let scope = runtime.create_scope(800.0, 600.0).unwrap();
-    let source = "const error = new Error('Oops')\n\
-        Object.assign(error, { stack: '@\\nglobal code@', sourceURL: 'file:///scripts/test.js', line: 2, column: 16 })\n\
-        console.log(error)";
+    let source = "function log(stack) {\n\
+          const error = new Error('Oops')\n\
+          console.log(Object.assign(error, { stack, sourceURL: 'file:///scripts/test.js', line: 2, column: 16 }))\n\
+        }\n\
+        log('@\\nexecute@file:///host/paper.js:1:2\\n@file:///host/app.js:3:4')\n\
+        log('@file:///scripts/test.js:2:16\\n@file:///host/app.js:3:4')";
     runtime.execute(&scope, source).unwrap();
-    assert_eq!(runtime.take_output(), ["Error: Oops\n@file:///scripts/test.js:2:16"]);
+    let frames = "@file:///scripts/test.js:2:16\nexecute@file:///host/paper.js:1:2\n@file:///host/app.js:3:4";
+    let named = "@file:///scripts/test.js:2:16\n@file:///host/app.js:3:4";
+    assert_eq!(runtime.take_output(), [format!("Error: Oops\n{frames}"), format!("Error: Oops\n{named}")]);
 }
 
 fn host_function_errors_are_thrown_in_scripts<E: Engine>() {
