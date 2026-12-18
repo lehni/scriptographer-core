@@ -2,8 +2,10 @@
 // JavaScriptCore write them. The runtime's own frames are left out: those in
 // the folder of this bundle, which the runtimes keep Paper.js and their own
 // code in, and those without a file, of native code and code the runtimes
-// evaluate. A parse error, which PaperScript gives the script's place in its
-// message, has the parser's frames only, wherever the runtime keeps it.
+// evaluate. JavaScriptCore leaves the scripts' code out of its stacks, and
+// gives the place of the error on the error itself instead. A parse error,
+// which PaperScript gives the script's place in its message, has the parser's
+// frames only, wherever the runtime keeps it.
 export function formatError(err) {
   const text = String(err)
   const stack = err?.stack
@@ -16,6 +18,14 @@ export function formatError(err) {
         const file = getFile(line)
         return !!file && getFolder(file) !== runtimeFolder
       })
+    const { sourceURL, line, column } = err
+    if (
+      !frames.length &&
+      sourceURL &&
+      getFolder(sourceURL) !== runtimeFolder
+    ) {
+      frames.push(`@${sourceURL}:${line}:${column}`)
+    }
     return [text, ...frames].join('\n')
   } else {
     return text
