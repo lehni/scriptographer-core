@@ -1113,7 +1113,7 @@ fn scripts_run_their_imports_first<E: Engine>(name: &str) {
 }
 
 /// Errors name the scripts by the URLs the app gives for the files it evaluates them as, such as
-/// blobs, through `getScriptURL()`.
+/// blobs, through `getScriptURL()`, and leave out the frames it gives none for.
 #[cfg(all(feature = "v8", not(target_arch = "wasm32")))]
 #[test]
 fn script_errors_name_the_files_the_app_gives() {
@@ -1130,6 +1130,7 @@ fn script_errors_name_the_files_the_app_gives() {
     let error = runtime.execute(&scope, "import { fail } from './fail.js'\nfail()").unwrap_err().to_string();
     assert!(error.contains("at fail (scriptographer://local/fail.js:2:"), "{error}");
     assert!(!error.contains(&format!("file://{}", folder.join("fail.js").display())), "{error}");
+    assert!(!error.contains("script.js"), "{error}");
     std::fs::remove_dir_all(&folder).unwrap();
 }
 

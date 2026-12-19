@@ -15,15 +15,19 @@ export function formatError(err) {
     const lines = (
       stack.startsWith(text) ? stack.slice(text.length) : stack
     ).split('\n')
-    const frames = lines.flatMap(frame => {
+    // Apps that evaluate scripts under other names, such as blobs, give their
+    // URLs, and the frames they give none for aren't the scripts':
+    const { getScriptURL } = natives
+    const frames = []
+    for (const frame of lines) {
       const file = getFile(frame)
-      // Apps that evaluate scripts under other names, such as blobs, give
-      // their URLs:
-      const url = file && natives.getScriptURL?.(file)
-      return !file || getFolder(file) === runtimeFolder
-        ? []
-        : [url ? frame.replace(file, url) : frame]
-    })
+      if (file && getScriptURL) {
+        const url = getScriptURL(file)
+        if (url) frames.push(frame.replace(file, url))
+      } else if (file && getFolder(file) !== runtimeFolder) {
+        frames.push(frame)
+      }
+    }
     return [text, ...frames].join('\n')
   } else {
     return text
