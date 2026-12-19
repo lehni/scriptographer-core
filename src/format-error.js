@@ -13,15 +13,15 @@ export function formatError(err) {
     const lines = (
       stack.startsWith(text) ? stack.slice(text.length) : stack
     ).split('\n')
-    const frames = lines.filter(line => {
-      const file = getFile(line)
+    const frames = lines.filter(frame => {
+      const file = getFile(frame)
       return !!file && getFolder(file) !== runtimeFolder
     })
-    // The place that JavaScriptCore gives on the error, of the innermost frame,
-    // which its stack leaves out for evaluated code:
-    const { sourceURL, line, column } = err
-    if (sourceURL && !lines.some(frame => getFile(frame) === sourceURL)) {
-      frames.unshift(`@${sourceURL}:${line}:${column}`)
+    // JavaScriptCore gives evaluated code, as scripts are, frames without a
+    // file, and the place of the innermost one on the error, without its file:
+    const top = lines.find(frame => !frame.endsWith('[native code]'))
+    if ('line' in err && top != null && !getFile(top)) {
+      frames.unshift(`@line ${err.line}:${err.column}`)
     }
     return [text, ...frames].join('\n')
   } else {

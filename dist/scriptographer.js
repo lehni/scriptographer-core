@@ -112,13 +112,13 @@
     const isParseError = err instanceof SyntaxError && "loc" in err;
     if (typeof stack === "string" && !isParseError) {
       const lines = (stack.startsWith(text) ? stack.slice(text.length) : stack).split("\n");
-      const frames = lines.filter((line2) => {
-        const file = getFile(line2);
+      const frames = lines.filter((frame) => {
+        const file = getFile(frame);
         return !!file && getFolder(file) !== runtimeFolder;
       });
-      const { sourceURL, line, column } = err;
-      if (sourceURL && !lines.some((frame) => getFile(frame) === sourceURL)) {
-        frames.unshift(`@${sourceURL}:${line}:${column}`);
+      const top = lines.find((frame) => !frame.endsWith("[native code]"));
+      if ("line" in err && top != null && !getFile(top)) {
+        frames.unshift(`@line ${err.line}:${err.column}`);
       }
       return [text, ...frames].join("\n");
     } else {
