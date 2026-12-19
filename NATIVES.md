@@ -25,7 +25,7 @@ Scripts run through the bundle's `executeScript(scope, source, url)`, with `url`
 - `random(length)`: that many random bytes, 65536 at most.
 - `readModule(url)`: the text of the module at a `file:`, `http:` or `https:` URL, synchronously, as `import` needs it; downloads may come from the app's cache. Throws when it can't.
 - `evaluate(source, url)`, optional: what `source` evaluates to as a script of `url`, or a Promise of it, as a browser loads a script, so that stack traces name the scripts' code in their files.
-- `getScriptURL(file)`, optional: the URL of the script that the app evaluated as `file`, such as a blob, for errors to name it; `undefined` for other files, whose frames errors then leave out.
+- `getScriptURL(file)`, optional: the URL of the script whose code an engine names `file` in its stack traces, for errors to name it: the script's own URL, or the one of a blob the app evaluated it as; `undefined` for other files, whose frames errors then leave out.
 - `encoding.encode(text)`: UTF-8. `encoding.decode(bytes, fatal)`: UTF-8 as browsers decode it, invalid sequences as U+FFFD, or `null` when `fatal`.
 - `ask(question)`, synchronous; it may return a Promise:
   - `{ type: 'alert' | 'confirm', title, message }`: `true` for OK, `false`/`null` otherwise.
