@@ -1043,6 +1043,9 @@ fn scripts_import_modules<E: Engine>(name: &str) {
     assert_eq!(runtime.take_output(), ["shapes runs", "shapes 10 { x: 20, y: 2 } { x: 1, y: 2 }1"], "shapes.pjs ran once, for both importers");
     runtime.execute(&scope, "import('./shapes.pjs').then(m => console.log('dynamic', m.default, m.size))").unwrap();
     assert_eq!(runtime.take_output(), ["dynamic shapes 10"], "the same module, already loaded");
+    // A regular expression's `source` isn't a module's:
+    runtime.execute(&scope, "import { size } from './shapes.pjs'\nconsole.log(/x/g.test('x'), size)").unwrap();
+    assert_eq!(runtime.take_output(), ["true 10"]);
     // `with { type }` says which, whatever the name, and a module runs once per kind:
     runtime
         .execute(
