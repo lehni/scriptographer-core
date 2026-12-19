@@ -12,7 +12,7 @@ Errors are the realm's: `TypeError`, `RangeError`, or a `DOMException` of the na
 4. The runtime's own globals, after the bundle: `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `requestAnimationFrame`, `cancelAnimationFrame`, and `structuredClone` (see Clone).
 5. Per script, in the scope it runs in: `setScript(scope, file, directory, preferences)`, which gives it `script` (see below), and per realm `setLocation(href)`, the script's file URL.
 
-Scripts run through the bundle's `executeScript(scope, source, url)`, with `url` the script's file URL (or a name, for code without a file), which loads what they `import` (see Modules) and keeps the handlers they export, `onStartup`, `onShutdown`, `onStop`, `onAppActivate`, `onAppDeactivate` and `onEditOptions`; the app calls them with `callHandler(scope, name)`. When the script awaits at the top level, `executeScript` returns a Promise that settles once it's done, and rejects with its failure. Each script runs in a scope of its own (see Running).
+Scripts run through the bundle's `executeScript(scope, source, url)`, with `url` the script's file URL (or a name, for code without a file), which loads what they `import` (see Modules) and keeps the handlers they export, `onStartup`, `onShutdown`, `onStop`, `onAppActivate`, `onAppDeactivate` and `onEditOptions`; the app calls them with `callHandler(scope, name)`. When the script awaits at the top level, or the app's `evaluate()` gives its code or that of a module later, `executeScript` returns a Promise that settles once it's done, and rejects with its failure; a script stopped by then doesn't run. Each script runs in a scope of its own (see Running).
 
 ## Required as the bundle loads
 
@@ -24,7 +24,8 @@ Scripts run through the bundle's `executeScript(scope, source, url)`, with `url`
 - `now()`: milliseconds since the realm started.
 - `random(length)`: that many random bytes, 65536 at most.
 - `readModule(url)`: the text of the module at a `file:`, `http:` or `https:` URL, synchronously, as `import` needs it; downloads may come from the app's cache. Throws when it can't.
-- `evaluate(source, url)`, optional: what `source` evaluates to as a script of `url`, so that stack traces name the scripts' code in their files.
+- `evaluate(source, url)`, optional: what `source` evaluates to as a script of `url`, or a Promise of it, as a browser loads a script, so that stack traces name the scripts' code in their files.
+- `getScriptURL(file)`, optional: the URL of the script that the app evaluated as `file`, such as a blob, for errors to name it; `undefined` for other files.
 - `encoding.encode(text)`: UTF-8. `encoding.decode(bytes, fatal)`: UTF-8 as browsers decode it, invalid sequences as U+FFFD, or `null` when `fatal`.
 - `ask(question)`, synchronous; it may return a Promise:
   - `{ type: 'alert' | 'confirm', title, message }`: `true` for OK, `false`/`null` otherwise.
@@ -120,4 +121,4 @@ Structured serialization, which messages and `structuredClone()` use: primitives
 
 - `import` resolves its specifier against the URL of the importing code, the script's for its own imports, and reads the module with `readModule(url)`; an `http:` or `https:` one shows in the console.
 - A `.pjs` module is PaperScript, with operator overloading, any other plain JavaScript, unless the import says which with `with { type: 'paperscript' }` or `with { type: 'javascript' }`.
-- Each module runs once per script, per kind, in the script's scope; a cycle throws, and one that failed runs again the next time it's imported.
+- The modules that code imports statically run before it, one after the other, as ES modules do; dynamic `import()` loads them as it's called. Each module runs once per script, per kind, in the script's scope; a cycle throws, and one that failed runs again the next time it's imported.

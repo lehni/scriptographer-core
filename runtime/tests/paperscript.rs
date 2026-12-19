@@ -266,30 +266,6 @@ fn script_errors_are_returned<E: Engine>() {
     assert!(error.to_string().contains("undefinedFunction"), "{error}");
 }
 
-/// JavaScriptCore's errors give the scripts' frames no file, and the place of the innermost one on
-/// the error, without its file: the console shows its line and column ahead of the callers' frames,
-/// also past native frames. The engines here have no such errors, so the script gives its errors
-/// that shape.
-fn script_errors_show_their_line_without_frames<E: Engine>() {
-    let mut runtime = Runtime::<E>::new().unwrap();
-    let scope = runtime.create_scope(800.0, 600.0).unwrap();
-    let source = "function log(stack) {\n\
-          console.log(Object.assign(new Error('Oops'), { stack, line: 2, column: 16 }))\n\
-        }\n\
-        log('@\\nexecute@file:///host/paper.js:1:2')\n\
-        log('parse@[native code]\\n@\\n@file:///host/app.js:3:4')\n\
-        log('@file:///scripts/test.js:2:16\\n@file:///host/app.js:3:4')";
-    runtime.execute(&scope, source).unwrap();
-    assert_eq!(
-        runtime.take_output(),
-        [
-            "Error: Oops\n@line 2:16\nexecute@file:///host/paper.js:1:2",
-            "Error: Oops\n@line 2:16\n@file:///host/app.js:3:4",
-            "Error: Oops\n@file:///scripts/test.js:2:16\n@file:///host/app.js:3:4"
-        ]
-    );
-}
-
 fn host_function_errors_are_thrown_in_scripts<E: Engine>() {
     let mut runtime = Runtime::<E>::new().unwrap();
     let scope = runtime.create_scope(800.0, 600.0).unwrap();
@@ -1087,6 +1063,73 @@ fn scripts_import_modules<E: Engine>(name: &str) {
     assert!(error.to_string().contains("imports itself"), "{error}");
     let error = runtime.execute(&scope, "import x from './missing.js'").unwrap_err();
     assert!(error.to_string().contains("missing.js"), "{error}");
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// An `evaluate()` of the app's own that gives its code later, as browsers load scripts.
+fn evaluate_later<E: Engine>(runtime: &mut Runtime<E>) {
+    let source = "(source, url) => new Promise(resolve => setTimeout(() => resolve((0, eval)(source)), 0))";
+    let evaluate = scriptographer_runtime::handle(runtime.engine().eval(source).unwrap(), "evaluate").unwrap();
+    runtime.set_natives(vec![("evaluate", evaluate)]).unwrap();
+}
+
+/// Code runs the modules it imports before itself, one after the other, as ES modules do, also
+/// those that await, and when the app evaluates code later, as browsers load scripts. A script
+/// stopped while its imports load doesn't run.
+fn scripts_run_their_imports_first<E: Engine>(name: &str) {
+    let folder = std::env::temp_dir().join(format!("scriptographer-imports-first-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(folder.join("lib")).unwrap();
+    let write = |file: &str, code: &str| std::fs::write(folder.join(file), code).unwrap();
+    write("lib/a.js", "console.log('a runs')\nexport const a = 1");
+    write("b.js", "import { a } from './lib/a.js'\nconsole.log('b runs', a)\nexport const b = a + 1");
+    write("later.js", "import { a } from './lib/a.js'\nawait null\nconsole.log('later runs')\nexport const later = a + 2");
+    let file = Some(folder.join("script.js").to_string_lossy().into_owned());
+    for is_later in [false, true] {
+        let mut runtime = Runtime::<E>::new().unwrap();
+        if is_later {
+            evaluate_later(&mut runtime);
+        }
+        let scope = runtime.create_scope(800.0, 600.0).unwrap();
+        runtime.set_script(&scope, &Setup { file: file.clone(), ..Setup::default() }).unwrap();
+        let source = "console.log('script runs')\nimport { b } from './b.js'\nimport { later } from './later.js'\nconsole.log(b, later)";
+        runtime.execute(&scope, source).unwrap();
+        settle(&mut runtime);
+        assert_eq!(runtime.take_output(), ["a runs", "b runs 1", "later runs", "script runs", "2 3"], "evaluated later: {is_later}");
+        runtime.execute(&scope, "import('./b.js').then(m => console.log('dynamic', m.b))").unwrap();
+        settle(&mut runtime);
+        assert_eq!(runtime.take_output(), ["dynamic 2"], "the same module, already loaded");
+        if is_later {
+            // Stopped before its imports have loaded:
+            let stopped = runtime.create_scope(800.0, 600.0).unwrap();
+            runtime.execute(&stopped, "import { a } from './lib/a.js'\nconsole.log('stopped runs')\nfunction onMouseDown() {}").unwrap();
+            runtime.stop_script(&stopped).unwrap();
+            settle(&mut runtime);
+            assert!(!runtime.take_output().contains(&"stopped runs".to_owned()));
+            assert!(!runtime.has_tool(&stopped).unwrap(), "nor makes its tool");
+        }
+    }
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Errors name the scripts by the URLs the app gives for the files it evaluates them as, such as
+/// blobs, through `getScriptURL()`.
+#[cfg(all(feature = "v8", not(target_arch = "wasm32")))]
+#[test]
+fn script_errors_name_the_files_the_app_gives() {
+    let folder = std::env::temp_dir().join(format!("scriptographer-script-urls-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("fail.js"), "export function fail() {\n  throw new Error('mapped')\n}").unwrap();
+    let mut runtime = Runtime::<scriptographer_runtime::V8>::new().unwrap();
+    let source = "file => file.endsWith('/fail.js') ? 'scriptographer://local/fail.js' : undefined";
+    let get_script_url = scriptographer_runtime::handle(runtime.engine().eval(source).unwrap(), "getScriptURL").unwrap();
+    runtime.set_natives(vec![("getScriptURL", get_script_url)]).unwrap();
+    let scope = runtime.create_scope(800.0, 600.0).unwrap();
+    runtime.set_script(&scope, &Setup { file: Some(folder.join("script.js").to_string_lossy().into()), ..Setup::default() }).unwrap();
+    let error = runtime.execute(&scope, "import { fail } from './fail.js'\nfail()").unwrap_err().to_string();
+    assert!(error.contains("at fail (scriptographer://local/fail.js:2:"), "{error}");
+    assert!(!error.contains(&format!("file://{}", folder.join("fail.js").display())), "{error}");
     std::fs::remove_dir_all(&folder).unwrap();
 }
 
@@ -3257,11 +3300,6 @@ macro_rules! engine_tests {
             }
 
             #[test]
-            fn script_errors_show_their_line_without_frames() {
-                super::script_errors_show_their_line_without_frames::<$engine>();
-            }
-
-            #[test]
             fn host_function_errors_are_thrown_in_scripts() {
                 super::host_function_errors_are_thrown_in_scripts::<$engine>();
             }
@@ -3404,6 +3442,11 @@ macro_rules! engine_tests {
             #[test]
             fn text_encodes_as_the_standard_has_it() {
                 super::text_encodes_as_the_standard_has_it::<$engine>();
+            }
+
+            #[test]
+            fn scripts_run_their_imports_first() {
+                super::scripts_run_their_imports_first::<$engine>(stringify!($module));
             }
 
             #[test]

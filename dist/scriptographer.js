@@ -112,14 +112,11 @@
     const isParseError = err instanceof SyntaxError && "loc" in err;
     if (typeof stack === "string" && !isParseError) {
       const lines = (stack.startsWith(text) ? stack.slice(text.length) : stack).split("\n");
-      const frames = lines.filter((frame) => {
+      const frames = lines.flatMap((frame) => {
         const file = getFile(frame);
-        return !!file && getFolder(file) !== runtimeFolder;
+        const url = file && natives.getScriptURL?.(file);
+        return !file || getFolder(file) === runtimeFolder ? [] : [url ? frame.replace(file, url) : frame];
       });
-      const top = lines.find((frame) => !frame.endsWith("[native code]"));
-      if ("line" in err && top != null && !getFile(top)) {
-        frames.unshift(`@line ${err.line}:${err.column}`);
-      }
       return [text, ...frames].join("\n");
     } else {
       return text;
@@ -8353,18 +8350,39 @@ ${value}\r
   function getOptions3(scope, url, isPaperScript, handlerNames2) {
     return {
       url,
-      importModule: /* @__PURE__ */ __name((specifier, importer, attributes) => importModule(scope, specifier, importer, attributes), "importModule"),
+      // The modules that code imports statically have run by then, so this
+      // finds them, and loads those of dynamic `import()`s:
+      importModule: /* @__PURE__ */ __name((specifier, importer, attributes) => loadModule(scope, specifier, importer, attributes, /* @__PURE__ */ new Set()), "importModule"),
       evaluate: natives.evaluate,
       handlerNames: handlerNames2,
       paperFeatures: isPaperScript ? void 0 : { operatorOverloading: false }
     };
   }
   __name(getOptions3, "getOptions");
+  function loadImports(scope, compiled, importer, loading) {
+    let result;
+    for (const { specifier, attributes } of compiled.imports) {
+      result = then2(
+        result,
+        () => loadModule(scope, specifier, importer, attributes, loading)
+      );
+    }
+    return result;
+  }
+  __name(loadImports, "loadImports");
+  function getKey(url, isPaperScript) {
+    return `${isPaperScript ? "paperscript" : "javascript"} ${url}`;
+  }
+  __name(getKey, "getKey");
+  function then2(value, callback) {
+    return typeof value?.then === "function" ? value.then(callback) : callback(value);
+  }
+  __name(then2, "then");
   function clearModules(scope) {
     modulesByScope.delete(scope);
   }
   __name(clearModules, "clearModules");
-  function importModule(scope, specifier, importer, attributes) {
+  function loadModule(scope, specifier, importer, attributes, loading) {
     const fail = /* @__PURE__ */ __name((message) => {
       throw new Error(`import '${specifier}': ${message}`);
     }, "fail");
@@ -8381,14 +8399,17 @@ ${value}\r
       );
     }
     const isPaperScript = type ? type === "paperscript" : /\.pjs$/i.test(url.pathname);
-    const key = `${isPaperScript ? "paperscript" : "javascript"} ${url.href}`;
+    const key = getKey(url.href, isPaperScript);
+    if (loading.has(key)) {
+      fail("it imports itself, through its imports");
+    }
     let modules = modulesByScope.get(scope);
     if (!modules) {
       modules = /* @__PURE__ */ new Map();
       modulesByScope.set(scope, modules);
     }
     if (modules.has(key)) {
-      return modules.get(key) ?? fail("it imports itself, through its imports");
+      return modules.get(key);
     }
     if (/^https?:$/.test(url.protocol)) natives.print(`import ${url.href}`);
     let source;
@@ -8397,21 +8418,28 @@ ${value}\r
     } catch (err) {
       fail(err.message);
     }
-    modules.set(key, null);
-    try {
-      const exports = scope.PaperScript.execute(
-        source,
-        scope,
-        getOptions3(scope, url.href, isPaperScript)
-      );
-      modules.set(key, exports);
-      return exports;
-    } catch (err) {
-      modules.delete(key);
-      throw err;
-    }
+    const options = getOptions3(scope, url.href, isPaperScript);
+    const compiled = scope.PaperScript.compile(source, options);
+    const exports = then2(
+      loadImports(scope, compiled, url.href, new Set(loading).add(key)),
+      () => scope.PaperScript.execute(compiled, scope, options)
+    );
+    modules.set(
+      key,
+      typeof exports?.then === "function" ? exports.then(
+        (exports2) => {
+          modules.set(key, exports2);
+          return exports2;
+        },
+        (err) => {
+          modules.delete(key);
+          throw err;
+        }
+      ) : exports
+    );
+    return modules.get(key);
   }
-  __name(importModule, "importModule");
+  __name(loadModule, "loadModule");
 
   // src/timers.js
   var timersByScope = /* @__PURE__ */ new WeakMap();
@@ -8505,14 +8533,16 @@ ${value}\r
         { enumerable: true }
       );
     }
-    const exported = scope.PaperScript.execute(
-      source,
-      scope,
-      getOptions3(scope, url, true, handlerNames)
+    const options = getOptions3(scope, url, true, handlerNames);
+    const compiled = scope.PaperScript.compile(source, options);
+    const isRunning = /* @__PURE__ */ __name(() => scripts.get(scope) === script, "isRunning");
+    const exported = then2(
+      loadImports(scope, compiled, url, /* @__PURE__ */ new Set([getKey(url, true)])),
+      () => isRunning() && scope.PaperScript.execute(compiled, scope, options)
     );
     if (typeof exported?.then === "function") {
       script.awaiting++;
-      return exported.then((exported2) => keepHandlers(scope, script, exported2)).finally(() => script.awaiting--);
+      return exported.then((exported2) => isRunning() && keepHandlers(scope, script, exported2)).finally(() => script.awaiting--);
     }
     keepHandlers(scope, script, exported);
   }

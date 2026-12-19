@@ -1,3 +1,5 @@
+import { natives } from './natives.js'
+
 // The error with the frames of its stack in the scripts, as V8 and
 // JavaScriptCore write them. The runtime's own frames are left out: those in
 // the folder of this bundle, which the runtimes keep Paper.js and their own
@@ -13,16 +15,15 @@ export function formatError(err) {
     const lines = (
       stack.startsWith(text) ? stack.slice(text.length) : stack
     ).split('\n')
-    const frames = lines.filter(frame => {
+    const frames = lines.flatMap(frame => {
       const file = getFile(frame)
-      return !!file && getFolder(file) !== runtimeFolder
+      // Apps that evaluate scripts under other names, such as blobs, give
+      // their URLs:
+      const url = file && natives.getScriptURL?.(file)
+      return !file || getFolder(file) === runtimeFolder
+        ? []
+        : [url ? frame.replace(file, url) : frame]
     })
-    // JavaScriptCore gives evaluated code, as scripts are, frames without a
-    // file, and the place of the innermost one on the error, without its file:
-    const top = lines.find(frame => !frame.endsWith('[native code]'))
-    if ('line' in err && top != null && !getFile(top)) {
-      frames.unshift(`@line ${err.line}:${err.column}`)
-    }
     return [text, ...frames].join('\n')
   } else {
     return text

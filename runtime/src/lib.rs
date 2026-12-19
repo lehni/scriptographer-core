@@ -826,6 +826,18 @@ impl<E: Engine> Runtime<E> {
         })
     }
 
+    /// Adds the host's own natives to the core's that the bundle reads (`__scriptographer`), as the
+    /// optional `evaluate()` and `getScriptURL()` of NATIVES.md.
+    pub fn set_natives(&mut self, natives: Vec<(&str, E::Handle)>) -> Result<(), Error> {
+        let shared = self.host.borrow().shared.clone().ok_or_else(|| Error::Script("the bundle is not set up".into()))?;
+        self.engine.with_call(|call| {
+            for (name, function) in natives {
+                call.set(&shared, name, &Value::Js(function))?;
+            }
+            Ok(())
+        })
+    }
+
     /// The engine, for a host's bridge to its documents.
     pub fn engine(&mut self) -> &mut E {
         &mut self.engine

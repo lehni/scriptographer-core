@@ -1,6 +1,12 @@
 import { inject } from './define.js'
 import { LocalFile } from './local-file.js'
-import { clearModules, getOptions } from './modules.js'
+import {
+  clearModules,
+  getKey,
+  getOptions,
+  loadImports,
+  then
+} from './modules.js'
 import { closePalettes, createPalette, hasPalettes } from './palette.js'
 import { clearTimers, createTimers, hasTimers } from './timers.js'
 
@@ -50,10 +56,12 @@ const handlerNames = [
 // and how many of its runs still await at the top level.
 const scripts = new WeakMap()
 
-// Runs the script's PaperScript, at `url`, in its scope, and keeps the
-// handlers it exports, with those of earlier runs in the scope, as the console
-// has them. One with top-level await exports them once it's done: then it
-// returns a promise of that, and the app decides what its failure means.
+// Runs the script's PaperScript, at `url`, in its scope, once the modules it
+// imports have, and keeps the handlers it exports, with those of earlier runs
+// in the scope, as the console has them. One with top-level await, or that
+// the app evaluates or imports asynchronously, exports them once it's done:
+// then it returns a promise of that, and the app decides what its failure
+// means. A script stopped by then doesn't run, or keep its handlers.
 export function executeScript(scope, source, url) {
   let script = scripts.get(scope)
   if (!script) {
@@ -66,15 +74,17 @@ export function executeScript(scope, source, url) {
       { enumerable: true }
     )
   }
-  const exported = scope.PaperScript.execute(
-    source,
-    scope,
-    getOptions(scope, url, true, handlerNames)
+  const options = getOptions(scope, url, true, handlerNames)
+  const compiled = scope.PaperScript.compile(source, options)
+  const isRunning = () => scripts.get(scope) === script
+  const exported = then(
+    loadImports(scope, compiled, url, new Set([getKey(url, true)])),
+    () => isRunning() && scope.PaperScript.execute(compiled, scope, options)
   )
   if (typeof exported?.then === 'function') {
     script.awaiting++
     return exported
-      .then(exported => keepHandlers(scope, script, exported))
+      .then(exported => isRunning() && keepHandlers(scope, script, exported))
       .finally(() => script.awaiting--)
   }
   keepHandlers(scope, script, exported)
