@@ -26,7 +26,7 @@ export function setScript(scope, file, directory, preferences) {
       script: {
         file: file ? new LocalFile(file) : null,
         directory: directory ? new LocalFile(directory) : null,
-        preferences: preferences ? paper.importJSON(preferences) : {}
+        preferences: preferences ? paper.importJson(preferences) : {}
       }
     },
     { enumerable: true }
@@ -37,7 +37,7 @@ export function setScript(scope, file, directory, preferences) {
 // work is done, or `null` without any.
 export function getPreferences(scope) {
   const preferences = scope.script?.preferences
-  return preferences ? paper.exportJSON(preferences) : null
+  return preferences ? paper.exportJson(preferences) : null
 }
 
 // The handlers scripts export, which the runtime calls: as the app starts

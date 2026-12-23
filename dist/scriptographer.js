@@ -5688,8 +5688,8 @@ ${stack}` : ""));
         component.content = getComponents(definition.content, values);
       } else {
         let value = values?.[name] !== void 0 ? values[name] : definition.value;
-        if (typeof value?.toCSS === "function") {
-          value = value.toCSS(true);
+        if (typeof value?.toCss === "function") {
+          value = value.toCss(true);
         }
         component.value = toJSON(value);
         component.type ??= // As Scriptographer read it from the definition:
@@ -7334,16 +7334,16 @@ ${value}\r
   }
   __name(hasEffects, "hasEffects");
   function applyEffect(scope, type, parameters, art, key) {
-    const { Effect, EffectInstance, importJSON, project, settings } = scope;
+    const { Effect, EffectInstance, importJson, project, settings } = scope;
     const { insertItems } = settings;
     settings.insertItems = false;
     try {
       const effect = Effect.get(type);
-      const input = importJSON(art);
+      const input = importJson(art);
       const instance = new EffectInstance({ type, parameters });
       const item = project.getItemByKey(key)?.clone();
       const output = effect?.onApply?.call(instance, { art: input, item }) ?? input;
-      return output.exportJSON();
+      return output.exportJson();
     } finally {
       settings.insertItems = insertItems;
     }
@@ -8507,7 +8507,7 @@ ${value}\r
         script: {
           file: file ? new LocalFile2(file) : null,
           directory: directory ? new LocalFile2(directory) : null,
-          preferences: preferences ? paper.importJSON(preferences) : {}
+          preferences: preferences ? paper.importJson(preferences) : {}
         }
       },
       { enumerable: true }
@@ -8516,7 +8516,7 @@ ${value}\r
   __name(setScript, "setScript");
   function getPreferences(scope) {
     const preferences = scope.script?.preferences;
-    return preferences ? paper.exportJSON(preferences) : null;
+    return preferences ? paper.exportJson(preferences) : null;
   }
   __name(getPreferences, "getPreferences");
   var handlerNames = [
@@ -10470,9 +10470,9 @@ ${value}\r
   }
   __name(getSelection, "getSelection");
   function getPaths(scope, json) {
-    const { importJSON, Path } = scope;
+    const { importJson, Path } = scope;
     const paths = [];
-    for (const item of JSON.parse(json).map((data) => importJSON(data))) {
+    for (const item of JSON.parse(json).map((data) => importJson(data))) {
       const found = item instanceof Path ? [item] : item.getItems({ class: Path });
       for (const path of found) {
         const matrix = path.globalMatrix;

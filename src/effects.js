@@ -40,19 +40,19 @@ export function hasEffects() {
 // draws, and changes nothing: what `onApply()` makes goes into no project, and
 // its `event.item` is a copy of the object.
 export function applyEffect(scope, type, parameters, art, key) {
-  const { Effect, EffectInstance, importJSON, project, settings } = scope
+  const { Effect, EffectInstance, importJson, project, settings } = scope
   const { insertItems } = settings
   settings.insertItems = false
   try {
     const effect = Effect.get(type)
-    const input = importJSON(art)
+    const input = importJson(art)
     const instance = new EffectInstance({ type, parameters })
     const item = project.getItemByKey(key)?.clone()
     const output = (
       effect?.onApply?.call(instance, { art: input, item }) ??
       input
     )
-    return output.exportJSON()
+    return output.exportJson()
   } finally {
     settings.insertItems = insertItems
   }

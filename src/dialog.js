@@ -97,8 +97,8 @@ export function getComponents(components, values) {
       component.content = getComponents(definition.content, values)
     } else {
       let value = values?.[name] !== undefined ? values[name] : definition.value
-      if (typeof value?.toCSS === 'function') {
-        value = value.toCSS(true)
+      if (typeof value?.toCss === 'function') {
+        value = value.toCss(true)
       }
       component.value = toJSON(value)
       component.type ??=

@@ -1,5 +1,5 @@
 /*!
- * Paper.js v1.0.0-rc.5 - The Swiss Army Knife of Vector Graphics Scripting.
+ * Paper.js v1.0.0-rc.6 - The Swiss Army Knife of Vector Graphics Scripting.
  * http://paperjs.org/
  *
  * Copyright (c) 2011 - 2026, Jürg Lehni & Jonathan Puckey
@@ -9,7 +9,7 @@
  *
  * All rights reserved.
  *
- * Date: Sat Dec 19 19:01:09 2026 +0100
+ * Date: Wed Dec 23 00:44:49 2026 +0100
  *
  ***
  *
@@ -42,116 +42,85 @@ var paper = (function() {
 /**
 	* The flags that describe what has changed in an item, as reported by
 	* {@link Project#takeChanges()}. They are bit flags that can be combined.
+	* All of them but `METADATA` change what the item draws.
 	*/
 	const ChangeFlag = {
 		/**
-		* Anything affecting the appearance of an item, including GEOMETRY,
-		* STROKE, STYLE and ATTRIBUTE (except for the invisible ones: locked, name)
+		* The item's place in the scene graph: inserted, removed or moved
 		*
 		* @property
 		*/
-		APPEARANCE: 1,
+		STRUCTURE: 1,
 		/**
-		* A change in the item's children
+		* The item's stored {@link Item#matrix}
 		*
 		* @property
 		*/
-		CHILDREN: 2,
+		TRANSFORM: 2,
 		/**
-		* A change of the item's place in the scene graph (removed, inserted,
-		* moved)
+		* The item's own content: segments, shape, text layout, raster size, or
+		* the definition that a symbol item places
 		*
 		* @property
 		*/
-		INSERTION: 4,
+		GEOMETRY: 4,
 		/**
-		* Item geometry (path, bounds)
+		* The geometry of the stroke, including whether there is one
 		*
 		* @property
 		*/
-		GEOMETRY: 8,
+		STROKE: 8,
 		/**
-		* The item's matrix has changed
+		* The fill and stroke colors, gradients and patterns
 		*
 		* @property
 		*/
-		MATRIX: 16,
+		PAINT: 16,
 		/**
-		* Only segment(s) have changed, and affected curves have already been
-		* notified. This is to implement an optimization in _changed() calls
+		* How the item is composited: opacity, blend mode, visibility, clip mask,
+		* guide, isolation, buffering, effects
 		*
 		* @property
 		*/
-		SEGMENTS: 32,
+		COMPOSITE: 32,
 		/**
-		* Stroke geometry (excluding color)
+		* What doesn't draw: name, locked, data
 		*
 		* @property
 		*/
-		STROKE: 64,
-		/**
-		* Fill style or stroke color / dash
-		*
-		* @property
-		*/
-		STYLE: 128,
-		/**
-		* Item attributes: visible, blendMode, locked, name, opacity, clipMask ...
-		*
-		* @property
-		*/
-		ATTRIBUTE: 256,
+		METADATA: 64,
 		/**
 		* Text content
 		*
 		* @property
 		*/
-		CONTENT: 512,
+		CONTENT: 128,
 		/**
 		* Raster pixels
 		*
 		* @property
 		*/
-		PIXELS: 1024,
+		PIXELS: 256,
 		/**
-		* Clipping in one of the child items
+		* The selection of the item or of its segments, which draws over the items
 		*
 		* @property
 		*/
-		CLIPPING: 2048,
+		SELECTION: 512,
 		/**
-		* The view has been transformed
+		* The item's children: inserted, removed or reordered. Their own changes
+		* tell what they draw
 		*
 		* @property
 		*/
-		VIEW: 4096,
-		/**
-		* The selection of the item or of its segments has changed. Selection
-		* changes also carry `ATTRIBUTE`.
-		*
-		* @property
-		*/
-		SELECTION: 8192
-	};
-	const Change = {
-		CHILDREN: ChangeFlag.CHILDREN | ChangeFlag.GEOMETRY | ChangeFlag.APPEARANCE,
-		INSERTION: ChangeFlag.INSERTION | ChangeFlag.APPEARANCE,
-		GEOMETRY: ChangeFlag.GEOMETRY | ChangeFlag.APPEARANCE,
-		MATRIX: ChangeFlag.MATRIX | ChangeFlag.GEOMETRY | ChangeFlag.APPEARANCE,
-		SEGMENTS: ChangeFlag.SEGMENTS | ChangeFlag.GEOMETRY | ChangeFlag.APPEARANCE,
-		STROKE: ChangeFlag.STROKE | ChangeFlag.STYLE | ChangeFlag.APPEARANCE,
-		STYLE: ChangeFlag.STYLE | ChangeFlag.APPEARANCE,
-		ATTRIBUTE: ChangeFlag.ATTRIBUTE | ChangeFlag.APPEARANCE,
-		CONTENT: ChangeFlag.CONTENT | ChangeFlag.GEOMETRY | ChangeFlag.APPEARANCE,
-		PIXELS: ChangeFlag.PIXELS | ChangeFlag.APPEARANCE,
-		VIEW: ChangeFlag.VIEW | ChangeFlag.APPEARANCE,
-		SELECTION: ChangeFlag.SELECTION | ChangeFlag.ATTRIBUTE | ChangeFlag.APPEARANCE
+		CHILDREN: 1024
 	};
 	const ItemSelection = {
 		ITEM: 1,
 		BOUNDS: 2,
 		POSITION: 4,
-		STROKE_BOUNDS: 8
+		STROKE_BOUNDS: 8,
+		SEGMENTS: 16
 	};
 	const SegmentSelection = {
 		POINT: 1,
@@ -194,6 +163,15 @@ var paper = (function() {
 	*/
 	function cloneValue(value) {
 		return value?.clone?.() ?? value;
+	}
+	function getFrozenCopy(value) {
+		if (Object.isFrozen(value)) return value;
+		else if (Array.isArray(value)) return Object.freeze(value.map((entry) => getFrozenCopy(entry)));
+		else if (isPlainObject(value)) {
+			const copy = {};
+			for (const key in value) copy[key] = getFrozenCopy(value[key]);
+			return Object.freeze(copy);
+		} else return value;
 	}
 	/**
 	* Creates a shallow copy of an object, array or instance, keeping its class.
@@ -353,7 +331,7 @@ var paper = (function() {
 		.27970539148927664,
 		.1294849661688697
 	];
-	const { abs: abs$33, cbrt, ceil: ceil$10, log2: log2$1, max: max$35, pow, round: round$7, sqrt: sqrt$13 } = Math;
+	const { abs: abs$33, cbrt, ceil: ceil$9, log2: log2$1, max: max$35, pow, round: round$7, sqrt: sqrt$13 } = Math;
 	/**
 	* Returns a number whose value is clamped by the given range.
 	*
@@ -501,7 +479,7 @@ var paper = (function() {
 	*/
 	function findSignChange(f, a, b, fa, fb, tolerance) {
 		const sign = fa < 0 ? 1 : -1;
-		const steps = max$35(ceil$10(log2$1((b - a) / tolerance)) - 1, 0);
+		const steps = max$35(ceil$9(log2$1((b - a) / tolerance)) - 1, 0);
 		let scaled = tolerance * pow(2, steps + 1);
 		const k1 = .2 / (b - a);
 		fa *= sign;
@@ -904,7 +882,7 @@ var paper = (function() {
 	/**
 	* Registers classes with the library under their keys: Each key becomes the
 	* `className` of its class, which its objects report, queries match and JSON
-	* stores, and which `importJSON()` creates the class from again. Keys survive
+	* stores, and which `importJson()` creates the class from again. Keys survive
 	* minification, while class names don't.
 	*
 	* @param classesByName the classes to register, by name
@@ -998,7 +976,7 @@ var paper = (function() {
 			root: json[1]
 		} : { root: json };
 	}
-	function exportJSON(value, options) {
+	function exportJson(value, options) {
 		const json = serialize(value, options);
 		return options?.asString === false ? json : JSON.stringify(json);
 	}
@@ -1016,7 +994,7 @@ var paper = (function() {
 
 //#endregion
 //#region src/basic/Size.ts
-	const { abs: abs$32, ceil: ceil$9, floor: floor$9, min: min$34, max: max$34, random: random$2, round: round$5 } = Math;
+	const { abs: abs$32, ceil: ceil$8, floor: floor$8, min: min$34, max: max$34, random: random$2, round: round$5 } = Math;
 	/**
 	* The Size object is used to describe the size or dimensions of something,
 	* through its {@link #width} and {@link #height} properties.
@@ -1259,7 +1237,7 @@ var paper = (function() {
 		* console.log(ceilSize); // {width: 11, height: 11}
 		*/
 		ceil() {
-			return new Size(ceil$9(this.width), ceil$9(this.height));
+			return new Size(ceil$8(this.width), ceil$8(this.height));
 		}
 		/**
 		* Returns a new size with the nearest smaller non-fractional values to the
@@ -1273,7 +1251,7 @@ var paper = (function() {
 		* console.log(floorSize); // {width: 10, height: 10}
 		*/
 		floor() {
-			return new Size(floor$9(this.width), floor$9(this.height));
+			return new Size(floor$8(this.width), floor$8(this.height));
 		}
 		/**
 		* Returns a new size with the absolute values of the specified
@@ -2580,7 +2558,7 @@ var paper = (function() {
 			rect[key] = value;
 		}
 	}
-	const pointKeys = Object.entries({
+	const pointKeys$1 = Object.entries({
 		point: [0, 0],
 		center: [.5, .5],
 		...corners
@@ -2600,7 +2578,7 @@ var paper = (function() {
 			void 0,
 			obj.bottom
 		];
-		for (const [key, fx, fy] of pointKeys) if (obj[key] !== void 0) {
+		for (const [key, fx, fy] of pointKeys$1) if (obj[key] !== void 0) {
 			const { x, y } = Point.from(obj[key]);
 			xs[fx * 2] ??= x;
 			ys[fy * 2] ??= y;
@@ -2623,7 +2601,7 @@ var paper = (function() {
 
 //#endregion
 //#region src/basic/Point.ts
-	const { abs: abs$30, acos: acos$2, atan2: atan2$5, ceil: ceil$8, cos: cos$8, floor: floor$8, min: min$31, max: max$31, PI: PI$12, random: random$1, round: round$4, sin: sin$7, sqrt: sqrt$11 } = Math;
+	const { abs: abs$30, acos: acos$2, atan2: atan2$5, ceil: ceil$7, cos: cos$8, floor: floor$7, min: min$31, max: max$31, PI: PI$12, random: random$1, round: round$4, sin: sin$7, sqrt: sqrt$11 } = Math;
 	/**
 	* The Point object represents a point in the two dimensional space
 	* of the Paper.js project. It is also used to represent two dimensional
@@ -3186,7 +3164,7 @@ var paper = (function() {
 		* console.log(ceilPoint); // {x: 11, y: 11}
 		*/
 		ceil() {
-			return new Point(ceil$8(this.x), ceil$8(this.y));
+			return new Point(ceil$7(this.x), ceil$7(this.y));
 		}
 		/**
 		* Returns a new point with the nearest smaller non-fractional values to the
@@ -3200,7 +3178,7 @@ var paper = (function() {
 		* console.log(floorPoint); // {x: 10, y: 10}
 		*/
 		floor() {
-			return new Point(floor$8(this.x), floor$8(this.y));
+			return new Point(floor$7(this.x), floor$7(this.y));
 		}
 		/**
 		* Returns a new point with the absolute values of the specified {@link #x}
@@ -3710,6 +3688,7 @@ var paper = (function() {
 		}
 		if (isClose(x0, y0)) return 0;
 		if (isClose(x3, y3)) return 1;
+		if (px < min$30(x0, v[2], v[4], x3) - epsilon || px > max$30(x0, v[2], v[4], x3) + epsilon || py < min$30(y0, v[3], v[5], y3) - epsilon || py > max$30(y0, v[3], v[5], y3) + epsilon) return null;
 		const c = getCoefficients(v);
 		const ax = c[0];
 		const bx = c[1];
@@ -4290,8 +4269,23 @@ var paper = (function() {
 	*
 	* @private
 	*/
-	function getUID() {
+	function getUid() {
 		return nextId++;
+	}
+
+//#endregion
+//#region src/util/deprecate.ts
+	const loggedDeprecations = /* @__PURE__ */ new Set();
+	/**
+	* Logs the deprecation warning, once for each message.
+	*
+	* @private
+	*/
+	function deprecate(message) {
+		if (!loggedDeprecations.has(message)) {
+			loggedDeprecations.add(message);
+			console.warn(message);
+		}
 	}
 
 //#endregion
@@ -4341,9 +4335,40 @@ var paper = (function() {
 	}
 
 //#endregion
+//#region src/core/renderers.ts
+	const renderers = /* @__PURE__ */ new Map();
+	function registerRenderer(factory) {
+		renderers.set(factory.name, factory);
+	}
+	/**
+	* Resolves a renderer preference (name, fallback list, or factory) to the
+	* first supported {@link ViewRendererFactory} in it, or without a preference to
+	* the canvas renderer or else any registered one, and to `null` if there is none
+	* (headless `paper/core`).
+	*
+	* @private
+	*/
+	function resolveRendererFactory(preference) {
+		const entries = !preference ? ["canvas", ...renderers.keys()] : Array.isArray(preference) ? preference : typeof preference === "string" ? preference.split(",").map((name) => name.trim()).filter(Boolean) : [preference];
+		let missing;
+		for (const entry of entries) {
+			const factory = typeof entry === "string" ? renderers.get(entry) : entry;
+			if (factory?.isSupported()) return factory;
+			missing ??= factory ? void 0 : entry;
+		}
+		if (!preference) return null;
+		else if (missing) throw new Error(`Unable to use the ${missing} renderer without use() of 'paper/renderers/${missing}'.`);
+		else {
+			const names = entries.map((entry) => typeof entry === "string" ? entry : entry.name);
+			throw new Error(`Unsupported renderer: '${names.join(", ")}'.`);
+		}
+	}
+
+//#endregion
 //#region src/core/features.ts
 	const features = {};
 	const entries$1 = {
+		canvasRenderer: "renderers/canvas",
 		effects: "core",
 		tween: "core",
 		raster: "core",
@@ -4352,12 +4377,17 @@ var paper = (function() {
 	/**
 	* Adds the features to the library that `paper/core` leaves out, e.g.
 	* `use(boolean)` with `boolean` from `paper/boolean` for the boolean
-	* operations of path items. The `paper` entry adds all but `hosted`.
+	* operations of path items, or `use(webGpuRenderer)` with `webGpuRenderer`
+	* from `paper/renderers/webgpu` for a renderer. The `paper` entry adds all
+	* built-ins except `hosted`, and of the renderers the canvas renderer.
 	*
 	* @param list the features to add
 	*/
 	function use$1(...list) {
-		for (const { feature } of list) Object.assign(features, { [feature.name]: feature });
+		for (const { feature } of list) {
+			features[feature.name] = feature;
+			if ("renderer" in feature && feature.renderer) registerRenderer(feature.renderer);
+		}
 	}
 	/**
 	* Returns the feature, or throws if it wasn't added through use().
@@ -4512,7 +4542,7 @@ var paper = (function() {
 
 //#endregion
 //#region src/values/arcs.ts
-	const { abs: abs$27, ceil: ceil$7, cos: cos$7, min: min$29, PI: PI$11, sin: sin$6, sqrt: sqrt$8 } = Math;
+	const { abs: abs$27, ceil: ceil$6, cos: cos$7, min: min$29, PI: PI$11, sin: sin$6, sqrt: sqrt$8 } = Math;
 	function createArcThrough(from, through, to) {
 		const center = new Line({
 			point: from.add(through).divide(2),
@@ -4675,7 +4705,7 @@ var paper = (function() {
 		}
 	}
 	function getArc(from, to, center, extent, matrix) {
-		const count = ceil$7((abs$27(extent) - ANGULAR_EPSILON) / 90);
+		const count = ceil$6((abs$27(extent) - ANGULAR_EPSILON) / 90);
 		if (count) {
 			const step = extent / count;
 			const half = step * PI$11 / 360;
@@ -4716,7 +4746,7 @@ var paper = (function() {
 
 //#endregion
 //#region src/values/color.ts
-	const { floor: floor$7, min: min$28, max: max$29, PI: PI$10 } = Math;
+	const { floor: floor$6, min: min$28, max: max$29, PI: PI$10 } = Math;
 	const colorTypes = {
 		gray: ["gray"],
 		rgb: [
@@ -4747,7 +4777,7 @@ var paper = (function() {
 		const converter = converters[`${type}-${toType}`];
 		return converter ? converter(...components) : converters[`rgb-${toType}`](...converters[`${type}-rgb`](...components));
 	}
-	function parseCSSColor(string) {
+	function parseCssColor(string) {
 		let match = string.match(/^#([\da-f]{2})([\da-f]{2})([\da-f]{2})([\da-f]{2})?$/i) || string.match(/^#([\da-f])([\da-f])([\da-f])([\da-f])?$/i);
 		let type = "rgb";
 		let components;
@@ -4761,20 +4791,20 @@ var paper = (function() {
 		} else if (match = string.toLowerCase().match(/^(rgb|hsl)a?\((.*)\)$/)) {
 			type = match[1];
 			const parts = match[2].trim().split(/[,\s/]+/);
-			const isHSL = type === "hsl";
+			const isHsl = type === "hsl";
 			components = [];
 			for (let i = 0, l = min$28(parts.length, 4); i < l; i++) {
 				const part = parts[i];
 				let value = parseFloat(part);
 				const isPercent = part.endsWith("%");
-				if (isHSL && i === 0) {
+				if (isHsl && i === 0) {
 					const unit = part.match(/([a-z]*)$/)[1];
 					value *= {
 						turn: 360,
 						rad: 180 / PI$10,
 						grad: .9
 					}[unit] || 1;
-				} else if (i < 3) value /= isHSL || isPercent ? 100 : 255;
+				} else if (i < 3) value /= isHsl || isPercent ? 100 : 255;
 				else if (isPercent) value /= 100;
 				components[i] = value;
 			}
@@ -4828,7 +4858,7 @@ var paper = (function() {
 		},
 		"hsb-rgb"(h, s, b) {
 			h = modulo(h / 60, 6);
-			const i = floor$7(h);
+			const i = floor$6(h);
 			const f = h - i;
 			const indices = hsbIndices[i];
 			const v = [
@@ -5078,7 +5108,7 @@ var paper = (function() {
 
 //#endregion
 //#region src/values/fit.ts
-	const { abs: abs$26, floor: floor$6, max: max$28, sqrt: sqrt$6 } = Math;
+	const { abs: abs$26, floor: floor$5, max: max$28, sqrt: sqrt$6 } = Math;
 	const add$1 = ([x1, y1], [x2, y2]) => [x1 + x2, y1 + y2];
 	const subtract = ([x1, y1], [x2, y2]) => [x1 - x2, y1 - y2];
 	const multiply$1 = ([x, y], f) => [x * f, y * f];
@@ -5099,12 +5129,13 @@ var paper = (function() {
 			const previous = list.at(-1);
 			if (!previous || previous[0] !== point[0] || previous[1] !== point[1]) list.push(point);
 		}
-		if (closed) {
+		if (!list.length) return [];
+		const wrap = closed && list.length > 1;
+		if (wrap) {
 			list.unshift(list.at(-1));
 			list.push(list[1]);
 		}
 		const { length } = list;
-		if (!length) return [];
 		const segments = [[
 			list[0],
 			[0, 0],
@@ -5112,7 +5143,7 @@ var paper = (function() {
 		]];
 		if (length > 1) {
 			fitCubic(list, segments, tolerance, 0, length - 1, tangent1 ?? subtract(list[1], list[0]), tangent2 ?? subtract(list[length - 2], list[length - 1]));
-			if (closed) {
+			if (wrap) {
 				segments.shift();
 				segments.pop();
 			}
@@ -5246,7 +5277,7 @@ var paper = (function() {
 		return u;
 	}
 	function findMaxError(points, first, last, curve, u) {
-		let index = floor$6((last - first + 1) / 2);
+		let index = floor$5((last - first + 1) / 2);
 		let maxDistance = 0;
 		for (let i = first + 1; i < last; i++) {
 			const [x, y] = subtract(evaluate(3, curve, u[i - first]), points[i]);
@@ -5307,7 +5338,7 @@ var paper = (function() {
 		const [minX2, minY2, maxX2, maxY2] = getCurveControlBounds(v2);
 		const epsilon = getEpsilon(max$27(abs$25(minX1), abs$25(maxX1), abs$25(minY1), abs$25(maxY1), abs$25(minX2), abs$25(maxX2), abs$25(minY2), abs$25(maxY2)));
 		const boundsEpsilon = max$27(epsilon, tolerance || 1e-7);
-		if (maxX1 + boundsEpsilon > minX2 && minX1 - boundsEpsilon < maxX2 && maxY1 + boundsEpsilon > minY2 && minY1 - boundsEpsilon < maxY2) {
+		if (maxX1 + boundsEpsilon > minX2 && minX1 - boundsEpsilon < maxX2 && maxY1 + boundsEpsilon > minY2 && minY1 - boundsEpsilon < maxY2 && !(!!sharesStart !== !!sharesEnd && areNeighborsApart(v1, v2, sharesStart ? 0 : 6, boundsEpsilon))) {
 			const overlaps = getCurveOverlaps(v1, v2, tolerance);
 			if (overlaps) for (const [t1, t2] of overlaps) pair.intersections.push([
 				t1,
@@ -5329,17 +5360,33 @@ var paper = (function() {
 						const isSecond = i >> 1;
 						const t = i & 1;
 						const v = isSecond ? v2 : v1;
-						const x = v[t * 6];
-						const y = v[t * 6 + 1];
-						if (isSecond ? x >= minX1 - endEpsilon && x <= maxX1 + endEpsilon && y >= minY1 - endEpsilon && y <= maxY1 + endEpsilon : x >= minX2 - endEpsilon && x <= maxX2 + endEpsilon && y >= minY2 - endEpsilon && y <= maxY2 + endEpsilon) {
-							const u = getCurveTimeOfCoordinates(isSecond ? v1 : v2, x, y, endEpsilon);
-							if (u !== null) addLocation(pair, t, u, !!isSecond);
-						}
+						const u = getCurveTimeOfCoordinates(isSecond ? v1 : v2, v[t * 6], v[t * 6 + 1], endEpsilon);
+						if (u !== null) addLocation(pair, t, u, !!isSecond);
 					}
 				}
 			}
 		}
 		return pair.intersections;
+	}
+	function areNeighborsApart(v1, v2, index, tolerance) {
+		const x = v1[index];
+		const y = v1[index + 1];
+		const other = 6 - index;
+		const dx1 = v1[other] - x;
+		const dy1 = v1[other + 1] - y;
+		const dx2 = v2[index] - x;
+		const dy2 = v2[index + 1] - y;
+		const length1 = hypot$7(dx1, dy1);
+		const length2 = hypot$7(dx2, dy2);
+		const nx = dx2 / length2 - dx1 / length1;
+		const ny = dy2 / length2 - dy1 / length1;
+		const distance = tolerance * hypot$7(nx, ny);
+		function isBeyond(v, i, side) {
+			const dx = v[i] - x;
+			const dy = v[i + 1] - y;
+			return !dx && !dy || side * (dx * nx + dy * ny) > distance;
+		}
+		return isBeyond(v1, other, -1) && isBeyond(v2, index, 1) && isBeyond(v1, 2, -1) && isBeyond(v1, 4, -1) && isBeyond(v2, 2, 1) && isBeyond(v2, 4, 1);
 	}
 	function getCurveSelfIntersection(v, isClosed) {
 		const pair = {
@@ -6057,7 +6104,7 @@ var paper = (function() {
 
 //#endregion
 //#region src/values/profile.ts
-	const { floor: floor$5 } = Math;
+	const { floor: floor$4 } = Math;
 	const penDefaults = {
 		width: 1,
 		aspect: 1,
@@ -6104,7 +6151,7 @@ var paper = (function() {
 		const epsilon = GEOMETRIC_EPSILON;
 		let index = -1;
 		const getStop = (index) => {
-			const turns = floor$5(index / count);
+			const turns = floor$4(index / count);
 			const stop = stops[index - turns * count];
 			return {
 				offset: stop.offset + turns * length,
@@ -6163,7 +6210,7 @@ var paper = (function() {
 		for (const key of penKeys) values[key] = getValue$1(stops[key], key, offset, length, closed, side)?.[0] ?? null;
 		return values;
 	}
-	function getProfileEntries(part, from, to, hasStart = part.closed || from > 0, hasEnd = part.closed || to < part.length, fallbacks = {}) {
+	function getProfileEntries(part, from, to, { hasStart = part.closed || from > 0, hasEnd = part.closed || to < part.length, fallbacks = {} } = {}) {
 		const { entries, length, closed } = part;
 		const stops = hasStart || hasEnd ? getStops(entries) : null;
 		const getEnd = (offset, side) => {
@@ -6258,9 +6305,9 @@ var paper = (function() {
 	*
 	* @param data the path data
 	* @param builder receives the commands, a path item or the builder of
-	*     parseSVGPath()
+	*     parseSvgPath()
 	*/
-	function readSVGPath(data, builder) {
+	function readSvgPath(data, builder) {
 		const parts = data.match(/[mlhvcsqtaz][^mlhvcsqtaz]*/gi);
 		let coordinates = [];
 		let relative = false;
@@ -6346,6 +6393,101 @@ var paper = (function() {
 		}
 	}
 	/**
+	* Returns the SVG path data as plain descriptions of its paths, one for each
+	* move command, as the children of a compound path with this data.
+	*
+	* @param data the path data
+	* @return the paths, with their segments as [point, handleIn, handleOut]
+	*/
+	function parseSvgPath(data) {
+		const paths = [];
+		readSvgPath(data, createPathBuilder(paths));
+		return paths;
+	}
+	/**
+	* Returns the handles of the cubic curve that is exactly the quadratic curve,
+	* two thirds of the way from its ends to its handle.
+	*
+	* @param from the start of the quadratic curve
+	* @param handle its handle
+	* @param to its end
+	* @return the cubic curve's two handles, in absolute coordinates
+	*/
+	function getCubicHandles(from, handle, to) {
+		return [handle.add(from.subtract(handle).multiply(1 / 3)), handle.add(to.subtract(handle).multiply(1 / 3))];
+	}
+	/**
+	* Returns a builder that adds the paths that its commands draw to the plain
+	* descriptions of paths, one for each move command.
+	*
+	* @param paths receives the paths, with their segments as
+	*     [point, handleIn, handleOut]
+	* @return the builder
+	*/
+	function createPathBuilder(paths) {
+		const getPath = () => {
+			const path = paths.at(-1);
+			if (!path) throw new Error("Unable to draw without a moveTo() command first.");
+			return path;
+		};
+		const getCurrent = () => getPath().segments.at(-1);
+		const add = (segments) => {
+			getPath().segments.push(...segments);
+		};
+		const builder = {
+			moveTo({ x, y }) {
+				paths.push({
+					segments: [[
+						[x, y],
+						[0, 0],
+						[0, 0]
+					]],
+					closed: false
+				});
+			},
+			lineTo({ x, y }) {
+				add([[
+					[x, y],
+					[0, 0],
+					[0, 0]
+				]]);
+			},
+			cubicCurveTo(handle1, handle2, to) {
+				const current = getCurrent();
+				const [[x, y]] = current;
+				current[2] = [handle1.x - x, handle1.y - y];
+				add([[
+					[to.x, to.y],
+					[handle2.x - to.x, handle2.y - to.y],
+					[0, 0]
+				]]);
+			},
+			quadraticCurveTo(handle, to) {
+				builder.cubicCurveTo(...getCubicHandles(new Point(getCurrent()[0]), handle, to), to);
+			},
+			arcTo(to, radius, rotation, clockwise, large) {
+				const current = getCurrent();
+				const [first, ...segments] = createEllipticArc(new Point(current[0]), to, radius, rotation, clockwise, large);
+				if (first) {
+					current[2] = first[2];
+					add(segments);
+				}
+			},
+			closePath(tolerance) {
+				const path = getPath();
+				const { segments } = path;
+				const first = segments[0];
+				const last = segments.at(-1);
+				path.closed = true;
+				if (first !== last && new Point(first[0]).isClose(new Point(last[0]), tolerance)) {
+					first[1] = last[1];
+					segments.pop();
+				}
+			}
+		};
+		return builder;
+	}
+	/**
 	* Writes a path as SVG path data, from the absolute coordinates of its
 	* segments, which the path items transform first.
 	*
@@ -6356,7 +6498,7 @@ var paper = (function() {
 	* @param formatter formats the numbers
 	* @return the path data
 	*/
-	function writeSVGPath(count, closed, getCoordinates, formatter) {
+	function writeSvgPath(count, closed, getCoordinates, formatter) {
 		const coordinates = new Array(6);
 		let previousX;
 		let previousY;
@@ -6575,13 +6717,16 @@ var paper = (function() {
 				}
 			}
 		}
-		const { left, right, top, bottom, topLeft, bottomRight } = getRegionBounds({ paths: operands.flatMap(({ paths }) => paths) });
 		return {
 			curves,
 			values,
 			nonZeros,
-			epsilon: getEpsilon(max$25(abs$24(left), abs$24(right), abs$24(top), abs$24(bottom)), topLeft.getDistance(bottomRight) * GEOMETRIC_EPSILON)
+			epsilon: getOperandsEpsilon(operands)
 		};
+	}
+	function getOperandsEpsilon(operands) {
+		const { left, right, top, bottom, topLeft, bottomRight } = getRegionBounds({ paths: operands.flatMap(({ paths }) => paths) });
+		return getEpsilon(max$25(abs$24(left), abs$24(right), abs$24(top), abs$24(bottom)), topLeft.getDistance(bottomRight) * GEOMETRIC_EPSILON);
 	}
 	function cutCurves(graph, points) {
 		const { curves, values, epsilon } = graph;
@@ -6686,8 +6831,10 @@ var paper = (function() {
 		}
 		function cutAtHotPixels(i) {
 			const candidates = getHotPixels(i);
-			if (candidates.length) {
-				const list = sortCuts(cuts[i]);
+			const list = sortCuts(cuts[i]);
+			const from = getVertex(points, list[0].point);
+			const to = getVertex(points, list.at(-1).point);
+			if (list.length > 2 || candidates.some((index) => index !== from && index !== to)) {
 				const pieces = [];
 				for (let j = 1, k = list.length; j < k; j++) addPiece(pieces, i, list[j - 1], list[j]);
 				while (pieces.length) {
@@ -6700,7 +6847,7 @@ var paper = (function() {
 							if (t > 0 && t < 1 && (point.isClose(getCurvePoint(piece.values, t), epsilon) || isPassed(piece, point))) {
 								const { cut1, cut2 } = piece;
 								const cut = {
-									time: curves[i].hasHandles ? cut1.time + (cut2.time - cut1.time) * t : getNearestCurveTimeCoordinates(values[i], vertex.x, vertex.y, epsilon),
+									time: cut1.time + (cut2.time - cut1.time) * t,
 									point: vertex.point
 								};
 								cuts[i].push(cut);
@@ -6721,12 +6868,11 @@ var paper = (function() {
 				for (let j = 1; j < list.length; j++) {
 					const cut1 = list[j - 1];
 					const cut2 = list[j];
-					if (getVertex(points, cut1.point) !== getVertex(points, cut2.point)) {
-						const v = getPiece(graph, points, i, cut1, cut2);
-						const dx = v[6] - v[0];
-						const dy = v[7] - v[1];
-						if (dx * dx + dy * dy < (maxPiece * epsilon) ** 2 && getCurveLength(v) < maxPiece * epsilon) pieces.push([cut1.point, cut2.point]);
-					}
+					const vertex1 = graph.vertices[getVertex(points, cut1.point)];
+					const vertex2 = graph.vertices[getVertex(points, cut2.point)];
+					const dx = vertex2.x - vertex1.x;
+					const dy = vertex2.y - vertex1.y;
+					if (vertex1 !== vertex2 && dx * dx + dy * dy < (maxPiece * epsilon) ** 2 && getCurveLength(getPiece(graph, points, i, cut1, cut2)) < maxPiece * epsilon) pieces.push([cut1.point, cut2.point]);
 				}
 			}
 			for (const piece of pieces) {
@@ -6953,7 +7099,7 @@ var paper = (function() {
 	function propagateWindings(graph) {
 		const { vertices, edges, halfEdges, faces } = graph;
 		const components = [];
-		const rays = [];
+		const points = [];
 		const componentBounds = [];
 		for (const face of faces) if (!face.component) {
 			const component = {
@@ -6981,12 +7127,7 @@ var paper = (function() {
 			}
 			const vertex = vertices[halfEdges[component.outside.halfEdges[0]].from];
 			components.push(component);
-			rays.push([
-				vertex.x,
-				vertex.y,
-				Infinity,
-				vertex.y
-			]);
+			points.push(vertex);
 			componentBounds.push(component.bounds);
 		}
 		for (let i = 0; i < edges.length; i++) {
@@ -6995,13 +7136,17 @@ var paper = (function() {
 			component.edges.push(edge);
 			uniteBounds(component.bounds, getCurveControlBounds(edge.values));
 		}
-		const rayCollisions = findBoundsCollisions(rays, componentBounds, 0, "y");
+		const collisions = findBoundsCollisions(points.map(({ x, y }) => [
+			x,
+			y,
+			x,
+			y
+		]), componentBounds);
 		for (let i = 0; i < components.length; i++) {
 			const { outside } = components[i];
-			const point = new Point(rays[i][0], rays[i][1]);
-			const indices = rayCollisions[i];
+			const point = new Point(points[i].x, points[i].y);
 			const windings = [0, 0];
-			for (const index of indices) if (index !== i) for (const edge of components[index].edges) {
+			for (const index of collisions[i]) if (index !== i) for (const edge of components[index].edges) {
 				const winding = getCurveRayWinding(edge.values, point);
 				windings[0] += winding * edge.windings[0];
 				windings[1] += winding * edge.windings[1];
@@ -7187,8 +7332,35 @@ var paper = (function() {
 		exclude: (inside1, inside2) => inside1 !== inside2
 	};
 	function uniteRegions(regions) {
-		const [first, ...others] = regions;
-		return unite(first, others.length ? combineBalanced(others, unite, getRegionBounds) : null);
+		return {
+			paths: groupRegions(regions.map(reduceRegion)).flatMap(([first, ...others]) => trace(first, others.length ? combineBalanced(others, (region1, region2) => trace(region1, region2, booleanOperators.unite), getRegionBounds) : null, booleanOperators.unite).paths),
+			fillRule: regions[0].fillRule
+		};
+	}
+	function groupRegions(regions) {
+		const bounds = regions.map((region) => {
+			const { left, top, right, bottom } = getRegionBounds(region);
+			return [
+				left,
+				top,
+				right,
+				bottom
+			];
+		});
+		const collisions = findBoundsCollisions(bounds, bounds, 2 * getOperandsEpsilon(regions));
+		const groups = [];
+		const isGrouped = [];
+		for (let i = 0; i < regions.length; i++) if (!isGrouped[i]) {
+			isGrouped[i] = true;
+			const group = [i];
+			for (const index of group) for (const other of collisions[index]) if (!isGrouped[other]) {
+				isGrouped[other] = true;
+				group.push(other);
+			}
+			group.sort((index1, index2) => index1 - index2);
+			groups.push(group.map((index) => regions[index]));
+		}
+		return groups;
 	}
 	function combineBalanced(values, combine, getBounds) {
 		function combineEntries(entries) {
@@ -7212,15 +7384,8 @@ var paper = (function() {
 			};
 		}));
 	}
-	function subtractRegions(region1, region2) {
-		return traceRegions(region1, region2, booleanOperators.subtract);
-	}
-	function unite(region1, region2) {
-		return traceRegions(region1, region2, booleanOperators.unite);
-	}
-	function traceRegions(region1, region2, operator) {
-		const operands = [reduceRegion(region1)];
-		if (region2) operands.push(reduceRegion(region2));
+	function trace(region1, region2, operator) {
+		const operands = region2 ? [region1, region2] : [region1];
 		const paths = [];
 		for (const { segments } of traceGraph(operands, operator)) {
 			const path = {
@@ -7233,6 +7398,9 @@ var paper = (function() {
 			paths,
 			fillRule: region1.fillRule
 		});
+	}
+	function traceRegions(region1, region2, operator) {
+		return trace(reduceRegion(region1), region2 && reduceRegion(region2), operator);
 	}
 
 //#endregion
@@ -7866,8 +8034,9 @@ var paper = (function() {
 			area += getCurveArea(v);
 			length += getCurveLength(v);
 		}
+		const sign = area < 0 ? -1 : 1;
 		return abs$23(area) <= half * length && !curves.some((v) => {
-			const inside = getCurvePoint(v, .5).subtract(getCurveNormal(v, .5).multiply(half));
+			const inside = getCurvePoint(v, .5).subtract(getCurveNormal(v, .5).multiply(sign * half));
 			let winding = 0;
 			let distance = Infinity;
 			for (const other of curves) {
@@ -7880,7 +8049,7 @@ var paper = (function() {
 
 //#endregion
 //#region src/offset/pen.ts
-	const { abs: abs$22, acos: acos$1, atan, atan2: atan2$1, ceil: ceil$6, cos: cos$3, hypot: hypot$5, min: min$22, PI: PI$7, sin: sin$2 } = Math;
+	const { abs: abs$22, acos: acos$1, atan, atan2: atan2$1, ceil: ceil$5, cos: cos$3, hypot: hypot$5, min: min$22, PI: PI$7, sin: sin$2 } = Math;
 	const full = 2 * PI$7;
 	const rootIterations = 32;
 	function getStripWidth({ from, to }) {
@@ -8071,7 +8240,7 @@ var paper = (function() {
 		for (let i = 1, l = angles.length; i < l; i++) {
 			const phi0 = angles[i - 1];
 			const sweep = angles[i] - phi0;
-			const count = ceil$6(abs$22(sweep) / (PI$7 / 2) - GEOMETRIC_EPSILON);
+			const count = ceil$5(abs$22(sweep) / (PI$7 / 2) - GEOMETRIC_EPSILON);
 			const step = sweep / count;
 			if (abs$22(sweep) > 1e-7) for (let j = 1; j <= count; j++) {
 				const last = segments.at(-1);
@@ -8169,7 +8338,7 @@ var paper = (function() {
 
 //#endregion
 //#region src/offset/profile.ts
-	const { abs: abs$21, acos, atan2, ceil: ceil$5, cos: cos$2, min: min$21, max: max$23, PI: PI$6, sin: sin$1 } = Math;
+	const { abs: abs$21, acos, atan2, ceil: ceil$4, cos: cos$2, min: min$21, max: max$23, PI: PI$6, sin: sin$1 } = Math;
 	const maxStripMove = .35;
 	const minSamples = 16;
 	const maxSampleTurn = PI$6 / 18;
@@ -8277,7 +8446,7 @@ var paper = (function() {
 			const pen2 = this.#getSpanPen(span, this.#getOffset(part, tb));
 			const isStraight = isStraightCurve(v) && isConstant(pen1, pen2);
 			const turn = abs$21(pen2.angle - pen1.angle) + getTurn(v, ta, tb);
-			const count = isStraight ? 1 : max$23(minSamples, ceil$5(turn / maxSampleTurn));
+			const count = isStraight ? 1 : max$23(minSamples, ceil$4(turn / maxSampleTurn));
 			const piece = new Piece(this, part, span, isStraight);
 			const samples = [];
 			for (let i = 0; i < count; i++) samples.push(ta + (tb - ta) * i / count);
@@ -9034,6 +9203,23 @@ var paper = (function() {
 	const maxKeptArea = 65536;
 	const maxCanvases = 8;
 	/**
+	* Creates a fresh canvas of the given size without acquiring a rendering
+	* context, or returns null in workers without OffscreenCanvas.
+	*
+	* @private
+	*/
+	function createCanvas(width, height) {
+		const window = getWindow();
+		if (!window && !globalThis.OffscreenCanvas) return null;
+		if (window) {
+			const canvas = getDocument().createElement("canvas");
+			canvas.width = width;
+			canvas.height = height;
+			return canvas;
+		}
+		return new OffscreenCanvas(width, height);
+	}
+	/**
 	* Returns a canvas of the given size, reusing one that was released if there
 	* is one, or null in workers without OffscreenCanvas.
 	*
@@ -9043,8 +9229,6 @@ var paper = (function() {
 	*     pixels
 	*/
 	function getCanvas({ width, height }, options) {
-		const window = getWindow();
-		if (!window && !globalThis.OffscreenCanvas) return null;
 		const { minimum, ...settings } = options ?? {};
 		const fits = (canvas) => minimum ? canvas.width >= width && canvas.height >= height : canvas.width === width && canvas.height === height;
 		let index = Object.keys(settings).length ? -1 : canvases.length - 1;
@@ -9052,13 +9236,16 @@ var paper = (function() {
 			index = i;
 			break;
 		}
-		const canvas = index >= 0 ? canvases.splice(index, 1)[0] : window ? getDocument().createElement("canvas") : new OffscreenCanvas(width, height);
+		const canvas = index >= 0 ? canvases.splice(index, 1)[0] : createCanvas(width, height);
+		if (!canvas) return null;
 		const context = canvas.getContext("2d", settings);
 		if (!context) throw new Error("Unable to get the 2D context of a canvas.");
-		if (fits(canvas)) resetContext(context);
-		else {
-			canvas.width = width;
-			canvas.height = height;
+		if (index >= 0) {
+			if (fits(canvas)) resetContext(context);
+			else {
+				canvas.width = width;
+				canvas.height = height;
+			}
 		}
 		return canvas;
 	}
@@ -9235,6 +9422,517 @@ var paper = (function() {
 	}
 
 //#endregion
+//#region src/canvas/overlay.ts
+	function positionOverlay(element, layer, width, height, anchor = element) {
+		if (element.parentNode && layer.previousElementSibling !== anchor) anchor.after(layer);
+		const { start } = getInsets(element);
+		const { style } = layer;
+		const nextStyle = {
+			position: "absolute",
+			pointerEvents: "none",
+			left: `${element.offsetLeft + start.width}px`,
+			top: `${element.offsetTop + start.height}px`,
+			width: `${width}px`,
+			height: `${height}px`,
+			zIndex: getStyles(element)?.zIndex ?? ""
+		};
+		for (const [key, value] of Object.entries(nextStyle)) if (style[key] !== value) style[key] = value;
+	}
+	function drawOverlay(view, element, overlay, isViewDrawn, draw, anchor = element) {
+		const tool = view._project?._scope.tool;
+		const isToolDrawing = !!tool?.responds("draw");
+		const shouldDraw = isToolDrawing || !!draw;
+		if (shouldDraw && !overlay) {
+			overlay = element.ownerDocument.createElement("canvas");
+			isViewDrawn = true;
+		}
+		if (overlay && (isViewDrawn || view._needsOverlay)) {
+			if (shouldDraw) {
+				const { width, height } = view._viewSize;
+				const ratio = view._pixelRatio;
+				positionOverlay(element, overlay, width, height, anchor);
+				const ctx = overlay.getContext("2d");
+				const pixelWidth = width * ratio;
+				const pixelHeight = height * ratio;
+				if (overlay.width === pixelWidth && overlay.height === pixelHeight) {
+					ctx.setTransform(1, 0, 0, 1, 0, 0);
+					ctx.clearRect(0, 0, pixelWidth, pixelHeight);
+				} else {
+					overlay.width = pixelWidth;
+					overlay.height = pixelHeight;
+				}
+				ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+				draw?.(ctx);
+				if (isToolDrawing) tool._draw(ctx, ratio, view);
+			} else {
+				overlay.remove();
+				overlay = null;
+			}
+		}
+		view._needsOverlay = false;
+		return overlay;
+	}
+
+//#endregion
+//#region src/canvas/CanvasRenderer.ts
+	const { abs: abs$17, ceil: ceil$3, floor: floor$3, max: max$19, min: min$18, round: round$2, sqrt: sqrt$2 } = Math;
+	const maxTrackedChanges = 250;
+	const minCoveredArea = .75;
+	const maxUpdateAreas = 32;
+	const shiftEpsilon = 1e-6;
+	const sliceTime = 5;
+	const sliceCount = 32;
+	const maxAhead = .125;
+	/**
+	* The Canvas 2D renderer for {@link View}. Owns the 2D rendering
+	* context, partial dirty-rect updates, fast-zoom picture caching, and tool
+	* overlay canvas.
+	*/
+	var CanvasRenderer = class {
+		name = "canvas";
+		element;
+		context;
+		#view;
+		#overlay = null;
+		#updateAll = true;
+		#bufferVersion = 0;
+		#updateAreas = [];
+		#updateItems = /* @__PURE__ */ new Set();
+		#drawnMatrix = null;
+		#kept = null;
+		#isMoved = false;
+		#next = null;
+		#overview = null;
+		#updates = 8;
+		#shown = null;
+		#spares = [];
+		constructor(view, element) {
+			this.#view = view;
+			this.element = element;
+			const ctx = element.getContext("2d");
+			ctx.save();
+			this.context = ctx;
+		}
+		get kept() {
+			return this.#kept;
+		}
+		resize(width, height, pixelRatio) {
+			const { element } = this;
+			const pixelWidth = width * pixelRatio;
+			const pixelHeight = height * pixelRatio;
+			if (element.width !== pixelWidth) element.width = pixelWidth;
+			if (element.height !== pixelHeight) element.height = pixelHeight;
+			if (pixelRatio !== 1) {
+				const ctx = this.context;
+				ctx.restore();
+				ctx.save();
+				ctx.scale(pixelRatio, pixelRatio);
+			}
+			this.#updateAll = true;
+		}
+		invalidate(item, flags) {
+			if (!item) {
+				this.#updateAll = true;
+				this.#bufferVersion++;
+				return;
+			}
+			const items = this.#updateItems;
+			const isTracked = items.size <= maxTrackedChanges;
+			if (!isTracked || this.#kept) this.#updateAll = true;
+			if (this.#updateAll) {
+				item._drawnBounds = null;
+				if (isTracked) items.add(item);
+			} else {
+				let owner = item._clipMask && item._parent || item;
+				for (let parent = owner._parent; parent; parent = parent._parent) if (parent._effects?.length) owner = parent;
+				const bounds = owner._drawnBounds;
+				if (bounds) this.#updateAreas.push(bounds);
+				item._drawnBounds = owner._drawnBounds = null;
+				items.add(owner);
+			}
+		}
+		onFastZoomChange(fastZoom) {
+			const view = this.#view;
+			if (!fastZoom && this.#kept) {
+				view._needsUpdate = true;
+				if (!view._requested && view._autoUpdate) view.requestUpdate();
+			}
+		}
+		update(project, force) {
+			const view = this.#view;
+			if (!view._needsUpdate && !force) {
+				this.#overlay = drawOverlay(this.#view, this.element, this.#overlay, false);
+				return false;
+			}
+			if (project && !project._hosting) project.emitChange();
+			const hasChanges = !!force || this.#updateAll || this.#updateItems.size > 0 || this.#updateAreas.length > 0;
+			if (project && view._fastZoom && view._partialUpdate && !hasChanges && (this.#kept || this.#drawnMatrix)) return this.#updateFast(project);
+			this.#dropNext();
+			if (hasChanges) this.#dropOverview();
+			this.#updateAll ||= !!this.#kept;
+			const ctx = this.context;
+			const size = view._viewSize;
+			const update = project ? this.#takeUpdate(project, force) : void 0;
+			const clips = update?.clips;
+			const isMoved = this.#isMoved;
+			this.#isMoved = false;
+			if (clips?.length === 0) {
+				view._needsUpdate = false;
+				this.#overlay = drawOverlay(this.#view, this.element, this.#overlay, isMoved);
+				return isMoved;
+			}
+			if (!clips) {
+				ctx.clearRect(0, 0, size.width + 1, size.height + 1);
+				this.#releaseKept();
+			}
+			if (project) {
+				if (force) this.#bufferVersion++;
+				const steps = this.#drawSteps(project, ctx, view._matrix, update);
+				while (!steps.next().done);
+			}
+			if (!clips) releaseLargeCanvases();
+			view._needsUpdate = false;
+			this.#overlay = drawOverlay(this.#view, this.element, this.#overlay, true);
+			return true;
+		}
+		remove() {
+			this.context.restore();
+			this.#dropOverview();
+			this.#releaseKept();
+			this.#spares.splice(0).forEach(releaseCanvas);
+			this.#overlay?.remove();
+			this.#overlay = null;
+		}
+		#getPadding(matrix) {
+			const [a, b, c, d] = matrix._values;
+			const { handleSize } = this.#view._project._scope.settings;
+			return (handleSize + 2) / sqrt$2(abs$17(a * d - b * c));
+		}
+		#takeUpdate(project, force) {
+			const view = this.#view;
+			const matrix = view._matrix;
+			const [a, b, c, d] = matrix._values;
+			let isAll = this.#updateAll || force || !view._partialUpdate;
+			const hosting = project._hosting;
+			const isPlain = !!hosting && !hosting.shouldDrawItems || project._hasDrawHandlers() || this.#updateItems.size > maxTrackedChanges && project._children.every((layer) => {
+				const bounds = layer._drawnBounds;
+				const viewBounds = view.bounds;
+				return bounds ? (viewBounds.intersects(bounds) ? viewBounds.intersect(bounds).area : 0) >= bounds.area * minCoveredArea : !layer._visible;
+			});
+			let update;
+			if (!isPlain) {
+				const padding = this.#getPadding(matrix);
+				let clips;
+				const drawn = this.#drawnMatrix;
+				const uncovered = isAll || !drawn ? null : matrix.equals(drawn) ? [] : this.#movePicture(matrix, drawn);
+				isAll = !uncovered;
+				if (uncovered) {
+					const areas = this.#updateAreas;
+					for (const item of this.#updateItems) if (item._visible && item._project === project && item.isInserted()) areas.push(getDrawnBounds(item, item._parent?._getGlobalMatrix() ?? new Matrix(), padding));
+					const ratio = view._pixelRatio;
+					const { width, height } = view._viewSize;
+					clips = [];
+					for (const area of areas) {
+						const { left, top, right, bottom } = matrix._transformBounds(area);
+						const x1 = max$19((floor$3(left * ratio) - 1) / ratio, 0);
+						const y1 = max$19((floor$3(top * ratio) - 1) / ratio, 0);
+						const x2 = min$18((ceil$3(right * ratio) + 1) / ratio, width);
+						const y2 = min$18((ceil$3(bottom * ratio) + 1) / ratio, height);
+						if (x2 > x1 && y2 > y1) addClip(clips, new Rectangle(x1, y1, x2 - x1, y2 - y1));
+					}
+					clips.push(...uncovered);
+					clips = clips.flatMap((clip) => splitClip(clip, ratio));
+				}
+				const values = drawn?._values;
+				const inverse = clips && matrix.inverted();
+				update = {
+					areas: clips ? clips.map((clip) => inverse._transformBounds(clip)) : [view.bounds],
+					clips,
+					padding,
+					isMoved: !(values && a === values[0] && b === values[1] && c === values[2] && d === values[3])
+				};
+			}
+			this.#drawnMatrix = isPlain ? null : matrix.clone();
+			this.#updateAll = isPlain;
+			this.#updateAreas = [];
+			this.#updateItems.clear();
+			return update;
+		}
+		#updateFast(project) {
+			const view = this.#view;
+			const matrix = view._matrix;
+			let kept = this.#kept ??= this.#copyPicture();
+			const overview = this.#overview ??= this.#startOverview(project);
+			if (!overview?.steps && !this.#next && !matrix.equals(kept.matrix)) this.#next = this.#startPicture(project, this.#getNextMatrix(kept));
+			const drawing = overview?.steps ? overview : this.#next;
+			let isChanged = !this.#shown?.equals(matrix);
+			if (drawing) {
+				const end = performance.now() + sliceTime;
+				let isDone;
+				do
+					isDone = !!drawing.steps.next().done;
+				while (!isDone && performance.now() < end);
+				drawing.updates++;
+				if (isDone) {
+					drawing.steps = null;
+					if (drawing === this.#next) {
+						this.#spares.push(kept.ctx);
+						kept = this.#kept = drawing;
+						this.#updates = drawing.updates;
+						this.#next = null;
+					}
+					isChanged = true;
+				}
+			}
+			if (isChanged) {
+				this.#showPictures(kept, overview);
+				this.#shown = matrix.clone();
+			}
+			const isPending = !!this.#next || !!overview?.steps || !matrix.equals(kept.matrix);
+			view._needsUpdate = isPending;
+			if (isPending && !view._requested && view._autoUpdate) view.requestUpdate();
+			this.#overlay = drawOverlay(this.#view, this.element, this.#overlay, isChanged);
+			return isChanged;
+		}
+		#getNextMatrix(kept) {
+			const matrix = this.#view._matrix;
+			const { a, tx, ty } = matrix.appended(kept.from.inverted());
+			return a < .999999 ? matrix.clone().scale(max$19(a ** (2 * this.#updates / kept.updates), maxAhead), matrix.inverseTransform(new Point(tx / (1 - a), ty / (1 - a)))) : matrix.clone();
+		}
+		#startPicture(project, matrix) {
+			const view = this.#view;
+			const ctx = this.#takeCanvas();
+			ctx.scale(view._pixelRatio, view._pixelRatio);
+			const update = {
+				areas: [matrix.inverted()._transformBounds(new Rectangle(view._viewSize))],
+				isMoved: true,
+				padding: this.#getPadding(matrix)
+			};
+			return {
+				ctx,
+				matrix,
+				from: view._matrix.clone(),
+				updates: 0,
+				steps: this.#drawSteps(project, ctx, matrix, update, sliceCount)
+			};
+		}
+		#showPictures(kept, overview) {
+			const view = this.#view;
+			const ratio = view._pixelRatio;
+			const matrix = view._matrix;
+			const ctx = this.context;
+			const getPlace = (picture) => {
+				const { a, tx, ty } = matrix.appended(picture.matrix.inverted());
+				return {
+					a,
+					x: tx * ratio,
+					y: ty * ratio
+				};
+			};
+			const draw = (picture) => {
+				const { a, x, y } = getPlace(picture);
+				ctx.setTransform(a, 0, 0, a, x, y);
+				ctx.drawImage(picture.ctx.canvas, 0, 0);
+			};
+			ctx.save();
+			ctx.globalCompositeOperation = "copy";
+			const { width, height } = this.element;
+			const { a, x, y } = getPlace(kept);
+			const left = ceil$3(x);
+			const top = ceil$3(y);
+			const right = floor$3(x + a * width);
+			const bottom = floor$3(y + a * height);
+			const isCovered = left <= 0 && top <= 0 && right >= width && bottom >= height;
+			if (overview && !overview.steps && !isCovered) {
+				draw(overview);
+				ctx.setTransform(1, 0, 0, 1, 0, 0);
+				ctx.clearRect(left, top, right - left, bottom - top);
+				ctx.globalCompositeOperation = "source-over";
+			}
+			draw(kept);
+			ctx.restore();
+		}
+		*#drawSteps(project, ctx, matrix, update, count) {
+			const view = this.#view;
+			const ratio = view._pixelRatio;
+			const bufferVersion = this.#bufferVersion;
+			let parts = update?.clips;
+			if (!parts) {
+				if (update && project._needsPieces) parts = splitClip(new Rectangle(view._viewSize), ratio);
+				project._needsPieces = false;
+			}
+			if (parts) {
+				const { isMoved, padding } = update;
+				const inverse = matrix.inverted();
+				for (const clip of parts) {
+					const { x, y, width, height } = clip;
+					ctx.save();
+					ctx.beginPath();
+					ctx.rect(x, y, width, height);
+					ctx.clip();
+					ctx.clearRect(x, y, width, height);
+					yield* project._drawSteps(ctx, matrix, ratio, view, {
+						areas: [inverse._transformBounds(clip)],
+						clip,
+						isMoved,
+						padding,
+						bufferVersion
+					}, count);
+					ctx.restore();
+				}
+			} else yield* project._drawSteps(ctx, matrix, ratio, view, {
+				...update,
+				bufferVersion
+			}, count);
+		}
+		#startOverview(project) {
+			const view = this.#view;
+			const { width, height } = view._viewSize;
+			const content = this.#getContent(project);
+			if (content) {
+				const scale = min$18(width / content.width, height / content.height, view._matrix.a);
+				const { x, y } = content.center;
+				const matrix = view._matrix.clone().set(scale, 0, 0, scale, width / 2 - scale * x, height / 2 - scale * y);
+				return this.#startPicture(project, matrix);
+			}
+			return null;
+		}
+		#getContent(project) {
+			let content;
+			for (const layer of project._children) {
+				const bounds = layer.getPreviewBounds();
+				if (!bounds.isEmpty()) content = content?.unite(bounds) ?? bounds;
+			}
+			return content;
+		}
+		#copyPicture() {
+			const ctx = this.#takeCanvas();
+			ctx.drawImage(this.element, 0, 0);
+			const matrix = this.#drawnMatrix;
+			return {
+				ctx,
+				matrix,
+				from: matrix,
+				updates: 1,
+				steps: null
+			};
+		}
+		#takeCanvas() {
+			const { width, height } = this.element;
+			const ctx = this.#spares.pop();
+			const canvas = ctx?.canvas;
+			if (canvas?.width === width && canvas.height === height) {
+				resetContext(ctx);
+				return ctx;
+			}
+			releaseCanvas(ctx ?? null);
+			return getContext({
+				width,
+				height
+			});
+		}
+		#dropNext() {
+			this.#dropPicture(this.#next);
+			this.#next = null;
+			if (this.#overview?.steps) this.#dropOverview();
+			this.#shown = null;
+		}
+		#dropOverview() {
+			this.#dropPicture(this.#overview);
+			this.#overview = null;
+		}
+		#dropPicture(picture) {
+			if (picture) {
+				picture.steps?.return(void 0);
+				this.#spares.push(picture.ctx);
+			}
+		}
+		#releaseKept() {
+			this.#dropNext();
+			this.#dropPicture(this.#kept);
+			this.#kept = null;
+			this.#spares.splice(3).forEach(releaseCanvas);
+		}
+		#movePicture(matrix, drawn) {
+			const view = this.#view;
+			const ratio = view._pixelRatio;
+			const { element } = this;
+			const { width, height } = view._viewSize;
+			const { a, b, c, d, tx, ty } = matrix.appended(drawn.inverted());
+			const isWhole = (value) => abs$17(value - round$2(value)) < shiftEpsilon;
+			if (!(b === 0 && c === 0 && abs$17(a - 1) < shiftEpsilon && abs$17(d - 1) < shiftEpsilon && isWhole(tx * ratio) && isWhole(ty * ratio))) return null;
+			const getStart = (value) => value > shiftEpsilon ? ceil$3(value - shiftEpsilon) : 0;
+			const getEnd = (value, size) => value < size - shiftEpsilon ? floor$3(value + shiftEpsilon) : size;
+			const left = getStart(tx * ratio);
+			const top = getStart(ty * ratio);
+			const right = getEnd((tx + width) * ratio, element.width);
+			const bottom = getEnd((ty + height) * ratio, element.height);
+			const content = this.#getContent(view._project);
+			if (content) {
+				const getArea = ({ width, height }) => max$19(width, 0) * max$19(height, 0);
+				const shown = matrix._transformBounds(content).scale(ratio, [0, 0]).intersect(0, 0, element.width, element.height);
+				if (getArea(shown.intersect(left, top, right - left, bottom - top)) < getArea(shown) / 2) return null;
+			}
+			const ctx = this.context;
+			ctx.save();
+			ctx.globalCompositeOperation = "copy";
+			ctx.setTransform(1, 0, 0, 1, round$2(tx * ratio), round$2(ty * ratio));
+			ctx.drawImage(element, 0, 0);
+			ctx.restore();
+			this.#isMoved = true;
+			return [
+				new Rectangle(0, 0, element.width, top),
+				new Rectangle(0, bottom, element.width, element.height - bottom),
+				new Rectangle(0, top, left, bottom - top),
+				new Rectangle(right, top, element.width - right, bottom - top)
+			].filter((strip) => strip.width > 0 && strip.height > 0).map(({ x, y, width, height }) => new Rectangle(x - 1, y - 1, width + 2, height + 2).scale(1 / ratio, [0, 0]));
+		}
+	};
+	function resolveCanvasElement(target) {
+		const window = getWindow();
+		if (window && target instanceof window.HTMLCanvasElement) return target;
+		const size = Size.from(target);
+		const canvas = !size.isZero() ? createCanvas(size.width, size.height) : null;
+		if (!canvas) throw new Error(`Unable to create a CanvasView from '${target}'.`);
+		return canvas;
+	}
+	const canvasRendererFactory = {
+		name: "canvas",
+		isSupported() {
+			return !!getWindow();
+		},
+		create(view, target) {
+			return new CanvasRenderer(view, resolveCanvasElement(target));
+		}
+	};
+	function splitClip(clip, pixelRatio) {
+		const { x, y, width, height } = clip;
+		const size = floor$3(maxPageSize - 6 * pixelRatio) / pixelRatio;
+		const pieces = [];
+		for (let top = 0; top < height; top += size) for (let left = 0; left < width; left += size) pieces.push(new Rectangle(x + left, y + top, min$18(size, width - left), min$18(size, height - top)));
+		return pieces;
+	}
+	function addClip(clips, clip) {
+		for (let i = clips.length - 1; i >= 0; i--) if (clip.intersects(clips[i])) {
+			clip = clip.unite(clips.splice(i, 1)[0]);
+			i = clips.length;
+		}
+		if (clips.length < maxUpdateAreas) clips.push(clip);
+		else {
+			let nearest = 0;
+			let least = Infinity;
+			clips.forEach((other, index) => {
+				const growth = clip.unite(other).area - other.area;
+				if (growth < least) {
+					least = growth;
+					nearest = index;
+				}
+			});
+			addClip(clips, clip.unite(clips.splice(nearest, 1)[0]));
+		}
+	}
+
+//#endregion
 //#region src/dom/domElement.ts
 	function getStyles(element) {
 		return element.ownerDocument.defaultView?.getComputedStyle(element);
@@ -9380,14 +10078,17 @@ var paper = (function() {
 	* @private
 	*/
 	async function fetchText(url) {
+		return (await fetchResponse(url)).text();
+	}
+	async function fetchResponse(url) {
 		const response = await (getWindow() || globalThis).fetch(url);
 		if (!response.ok) throw new Error(`Unable to load '${url}' (status ${response.status}).`);
-		return response.text();
+		return response;
 	}
 
 //#endregion
 //#region src/style/Color.ts
-	const { abs: abs$17, min: min$18, random, round: round$2 } = Math;
+	const { abs: abs$16, min: min$17, random, round: round$1 } = Math;
 	const highlightInset = .1;
 	const componentParsers = {};
 	function getCanvasTransform(matrix, strokeMatrix) {
@@ -9396,32 +10097,42 @@ var paper = (function() {
 	}
 	function transformGradient(components, dest, matrix) {
 		const origin = components[1];
+		const destination = components[2];
 		const highlight = components[3];
 		let aspect = components[4];
-		const along = components[2].subtract(origin);
-		const across = along.rotate(90);
+		const [a, b, c, d, tx, ty] = matrix._values;
+		if (a === 1 && b === 0 && c === 0 && d === 1) {
+			dest[1] = (dest[1] ?? new Point())._set(origin.x + tx, origin.y + ty);
+			dest[2] = (dest[2] ?? new Point())._set(destination.x + tx, destination.y + ty);
+			if (highlight) dest[3] = (dest[3] ?? new Point())._set(highlight.x + tx, highlight.y + ty);
+			dest[4] = aspect;
+			return dest;
+		}
+		const along = destination.subtract(origin);
 		const linear = matrix._shiftless();
 		const u = linear._transformPoint(along);
 		const start = matrix._transformPoint(origin);
 		let vector = u;
 		if (!along.isZero()) {
+			const across = new Point(-along.y, along.x);
 			if (components[0].radial) {
-				const v = linear._transformPoint(across.multiply(aspect)).rotate(-90);
+				const w = linear._transformPoint(across.multiply(aspect));
+				const v = new Point(w.y, -w.x);
 				const p = u.add(v);
 				const q = u.subtract(v);
 				const pLength = p.length;
 				const qLength = q.length;
 				let major = (pLength + qLength) / 2;
-				const minor = abs$17(pLength - qLength) / 2;
+				const minor = abs$16(pLength - qLength) / 2;
 				let axis = u.normalize();
 				aspect = 1;
-				if (min$18(pLength, qLength) > 1e-12 * major) {
+				if (min$17(pLength, qLength) > 1e-12 * major) {
 					axis = new Point({
 						angle: (p.angle + q.angle) / 2,
 						length: 1
 					});
-					if (abs$17(axis.cross(u)) > abs$17(axis.dot(u))) {
-						axis = axis.rotate(90);
+					if (abs$16(axis.cross(u)) > abs$16(axis.dot(u))) {
+						axis = new Point(-axis.y, axis.x);
 						aspect = major / minor;
 						major = minor;
 					} else aspect = minor / major;
@@ -9429,7 +10140,8 @@ var paper = (function() {
 				}
 				vector = axis.multiply(major);
 			} else {
-				const normal = linear._transformPoint(across).rotate(90);
+				const stripe = linear._transformPoint(across);
+				const normal = new Point(-stripe.y, stripe.x);
 				if (!normal.isZero()) vector = normal.multiply(u.dot(normal) / normal.dot(normal));
 			}
 		}
@@ -9464,7 +10176,7 @@ var paper = (function() {
 		if (arg instanceof Color) {
 			type = arg.type;
 			values = arg.components;
-		} else if (typeof arg === "string") [type, values] = parseCSSColor(arg) ?? ["rgb", getNamedColor(arg)];
+		} else if (typeof arg === "string") [type, values] = parseCssColor(arg) ?? ["rgb", getNamedColor(arg)];
 		else if (isPlainObject(arg)) {
 			type = "hue" in arg ? "lightness" in arg ? "hsl" : "hsb" : "gradient" in arg || "stops" in arg || "radial" in arg ? "gradient" : "pattern" in arg ? "pattern" : "gray" in arg ? "gray" : "rgb";
 			values = [...colorTypes[type].map((name) => arg[name]), arg.alpha];
@@ -9610,8 +10322,11 @@ var paper = (function() {
 			this._changed();
 			return this;
 		}
+		#release() {
+			if (this.#type === "gradient" || this.#type === "pattern") this.#components[0]?._removeOwner(this);
+		}
 		#apply(type, values, alpha) {
-			if (this.#type === "gradient") this.#components[0]?._removeOwner(this);
+			this.#release();
 			const components = this.#components = [];
 			for (const [i, parser] of componentParsers[type].entries()) {
 				const value = parser.call(this, values[i]);
@@ -9661,14 +10376,14 @@ var paper = (function() {
 			const swatch = this.#swatch;
 			if (swatch.gradient !== this.#components[0]) this.#apply(...getSwatchColor(swatch, this.#getReferenceValues()));
 			this._canvasStyle = null;
-			if (!this.#key) this.#owner?._changed(Change.STYLE);
+			if (!this.#key) this.#owner?._changed(ChangeFlag.PAINT);
 		}
 		_changed() {
 			this._canvasStyle = null;
 			const owner = this.#owner;
 			if (owner) {
 				if (this.#key) owner[this.#key] = this;
-				else owner._changed(Change.STYLE);
+				else owner._changed(ChangeFlag.PAINT);
 			}
 		}
 		_convert(type) {
@@ -9700,6 +10415,7 @@ var paper = (function() {
 		}
 		set type(type) {
 			this.#unlink();
+			if (type !== this.#type) this.#release();
 			this.#components = this._convert(type);
 			this.#type = type;
 			this._changed();
@@ -9826,23 +10542,30 @@ var paper = (function() {
 		*     representation or as a CSS RGB / RGBA string
 		* @return a CSS string representation of the color
 		*/
-		toCSS(hex) {
+		toCss(hex) {
 			const isCached = !hex && this.#type !== "gradient" && this.#type !== "pattern";
 			if (isCached && typeof this._canvasStyle === "string") return this._canvasStyle;
-			const convert = (value) => round$2(clamp(value, 0, 1) * 255);
+			const convert = (value) => round$1(clamp(value, 0, 1) * 255);
 			const [red, green, blue] = this._convert("rgb").map(convert);
 			const { alpha } = this;
 			const css = hex ? "#" + ((1 << 24) + (red << 16) + (green << 8) + blue).toString(16).slice(1) : alpha < 1 ? `rgba(${red},${green},${blue},${alpha})` : `rgb(${red},${green},${blue})`;
 			if (isCached) this._canvasStyle = css;
 			return css;
 		}
-		#getCanvasComponents(matrix, strokeMatrix) {
+		/**
+		* @deprecated use {@link #toCss()} instead
+		*/
+		toCSS(hex) {
+			deprecate("Color#toCSS() is deprecated, use Color#toCss() instead.");
+			return this.toCss(hex);
+		}
+		_getCanvasComponents(matrix, strokeMatrix) {
 			const components = this.#components;
 			const transform = getCanvasTransform(matrix, strokeMatrix);
 			return transform ? transformGradient(components, [components[0]], transform) : components;
 		}
 		_getEllipseMatrix(matrix, strokeMatrix) {
-			return this.#type === "gradient" ? getEllipseMatrix(this.#getCanvasComponents(matrix, strokeMatrix)) : null;
+			return this.#type === "gradient" ? getEllipseMatrix(this._getCanvasComponents(matrix, strokeMatrix)) : null;
 		}
 		_toCanvasStyle(ctx, matrix, strokeMatrix, ellipse) {
 			if (this.#type === "pattern") {
@@ -9852,8 +10575,8 @@ var paper = (function() {
 			}
 			const isCacheable = !(this.#type === "gradient" && (strokeMatrix || this.#components[4] !== 1));
 			if (this._canvasStyle && isCacheable) return this._canvasStyle;
-			if (this.#type !== "gradient") return this._canvasStyle = this.toCSS();
-			const components = this.#getCanvasComponents(matrix, strokeMatrix);
+			if (this.#type !== "gradient") return this._canvasStyle = this.toCss();
+			const components = this._getCanvasComponents(matrix, strokeMatrix);
 			const [gradient, origin, destination] = components;
 			let highlight = components[3];
 			let canvasGradient;
@@ -9868,7 +10591,7 @@ var paper = (function() {
 				canvasGradient = ctx.createRadialGradient(start.x, start.y, 0, origin.x, origin.y, radius);
 			} else canvasGradient = ctx.createLinearGradient(origin.x, origin.y, destination.x, destination.y);
 			const { stops } = gradient;
-			for (const [i, stop] of stops.entries()) canvasGradient.addColorStop(stop.offset ?? i / (stops.length - 1), stop.color.toCSS());
+			for (const [i, stop] of stops.entries()) canvasGradient.addColorStop(stop.offset ?? i / (stops.length - 1), stop.color.toCss());
 			if (isCacheable) this._canvasStyle = canvasGradient;
 			return canvasGradient;
 		}
@@ -9956,15 +10679,16 @@ var paper = (function() {
 				for (const [index, name] of names.entries()) {
 					const hasOverlap = /^(hue|saturation)$/.test(name);
 					const isOwnType = (color) => color.#type === type || hasOverlap && /^hs[bl]$/.test(color.#type);
-					const parser = type === "gradient" ? name === "gradient" ? function(value) {
+					const parseShared = (from) => function(value) {
 						const current = this.#components[0];
-						const gradient = value == null ? null : Gradient.from(value);
-						if (current !== gradient) {
+						const shared = value == null ? null : from(value);
+						if (current !== shared) {
 							current?._removeOwner(this);
-							gradient?._addOwner(this);
+							shared?._addOwner(this);
 						}
-						return gradient;
-					} : name === "aspect" ? (value) => Number(value ?? 1) : (value) => value == null && name === "highlight" ? null : new Point(value) : type === "pattern" ? name === "pattern" ? (value) => value == null ? null : PatternDefinition.from(value) : (value) => value ? new Matrix(value) : new Matrix() : (value) => Number(value) || 0;
+						return shared;
+					};
+					const parser = type === "gradient" ? name === "gradient" ? parseShared((value) => Gradient.from(value)) : name === "aspect" ? (value) => Number(value ?? 1) : (value) => value == null && name === "highlight" ? null : new Point(value) : type === "pattern" ? name === "pattern" ? parseShared((value) => PatternDefinition.from(value)) : (value) => value ? new Matrix(value) : new Matrix() : (value) => Number(value) || 0;
 					componentParsers[type][index] = parser;
 					inject(this.prototype, {
 						get [name]() {
@@ -9973,6 +10697,7 @@ var paper = (function() {
 						set [name](value) {
 							if (!this.#swatch?.gradient || type !== "gradient" || name === "gradient") this.#unlink();
 							if (!isOwnType(this)) {
+								this.#release();
 								this.#components = this._convert(type);
 								this.#type = type;
 							}
@@ -10176,7 +10901,7 @@ var paper = (function() {
 		#owners = /* @__PURE__ */ new Set();
 		constructor(stops, radial) {
 			super();
-			this._id = getUID();
+			this._id = getUid();
 			const props = isPlainObject(stops) ? stops : {
 				stops,
 				radial
@@ -10197,7 +10922,7 @@ var paper = (function() {
 			return dictionary.add(this, () => serialize([this.#stops, this.#radial], options, true, dictionary));
 		}
 		_changed() {
-			for (const owner of this.#owners) owner._changed();
+			for (const owner of this.#owners) if (!("swatch" in owner && owner.swatch?.gradient === this)) owner._changed();
 		}
 		_addOwner(owner) {
 			this.#owners.add(owner);
@@ -10264,7 +10989,7 @@ var paper = (function() {
 		project;
 		constructor() {
 			super();
-			this._id = getUID();
+			this._id = getUid();
 			this.project = getScope().project;
 		}
 		/**
@@ -10277,11 +11002,17 @@ var paper = (function() {
 		}
 		_changed(flags) {
 			const { project } = this;
-			if (flags & ChangeFlag.APPEARANCE) {
-				project._bufferVersion++;
-				project._changed(flags);
+			if (!project._isNotifyingUsers) project._logChange("definition", this, flags);
+		}
+		_notifyUsers(notify) {
+			const { project } = this;
+			const isNotifying = project._isNotifyingUsers;
+			project._isNotifyingUsers = true;
+			try {
+				notify();
+			} finally {
+				project._isNotifyingUsers = isNotifying;
 			}
-			project._logChange("definition", this, flags);
 		}
 		get name() {
 			return this._name;
@@ -10289,7 +11020,7 @@ var paper = (function() {
 		set name(name) {
 			if (this._key != null) throw new Error("Unable to rename a definition of the host.");
 			this._name = name || null;
-			this._changed(Change.ATTRIBUTE);
+			this._changed(ChangeFlag.METADATA);
 		}
 		_serialize(options, dictionary) {
 			return this._key != null ? ["@" + this._key] : this._serializeDefinition(options, dictionary);
@@ -10305,7 +11036,7 @@ var paper = (function() {
 	var ItemDefinition = class extends Definition {
 		_item;
 		_changed(flags) {
-			if (flags & ChangeFlag.GEOMETRY) clearBoundsCache(this);
+			if (flags & (ChangeFlag.GEOMETRY | ChangeFlag.TRANSFORM | ChangeFlag.CHILDREN)) clearBoundsCache(this);
 			super._changed(flags);
 		}
 		get item() {
@@ -10316,18 +11047,27 @@ var paper = (function() {
 		}
 		_setItem(item) {
 			if (item._symbol) item = item.clone(false);
-			if (this._item) this._item._symbol = null;
+			const getPlacements = (item) => {
+				const placements = item.getItems({ class: SymbolItem });
+				if (item instanceof SymbolItem) placements.push(item);
+				return placements;
+			};
+			if (this._item) {
+				this._item._symbol = null;
+				for (const placement of getPlacements(this._item)) placement._definition?._placements.delete(placement);
+			}
 			this._item = item;
 			item.remove();
-			item.selected = false;
+			item.fullySelected = false;
 			item._symbol = this;
-			this._changed(Change.GEOMETRY);
+			for (const placement of getPlacements(item)) placement._definition?._placements.add(placement);
+			this._changed(ChangeFlag.GEOMETRY);
 		}
 	};
 
 //#endregion
 //#region src/style/PatternDefinition.ts
-	const { abs: abs$16, ceil: ceil$4, floor: floor$4, hypot: hypot$4, log2, max: max$19, round: round$1 } = Math;
+	const { abs: abs$15, ceil: ceil$2, floor: floor$2, hypot: hypot$4, log2, max: max$18, round } = Math;
 	const levelsPerOctave = 4;
 	const maxDenominator = 24;
 	/**
@@ -10377,6 +11117,7 @@ var paper = (function() {
 		#rightInFront = false;
 		#bottomInFront = false;
 		#canvases = {};
+		#owners = /* @__PURE__ */ new Set();
 		/**
 		* Creates a pattern definition.
 		*
@@ -10423,7 +11164,18 @@ var paper = (function() {
 		}
 		_changed(flags) {
 			super._changed(flags);
-			if (flags & ChangeFlag.APPEARANCE) this.#canvases = {};
+			if (flags & ~ChangeFlag.METADATA) {
+				this.#canvases = {};
+				this._notifyUsers(() => {
+					for (const color of this.#owners) color._changed();
+				});
+			}
+		}
+		_addOwner(color) {
+			this.#owners.add(color);
+		}
+		_removeOwner(color) {
+			this.#owners.delete(color);
 		}
 		/**
 		* The size of the tiles, without their {@link #spacing}. The item isn't
@@ -10437,7 +11189,7 @@ var paper = (function() {
 		}
 		set size(size) {
 			this.#size = size == null ? null : new Size(size);
-			this._changed(Change.STYLE);
+			this._changed(ChangeFlag.PAINT);
 		}
 		/**
 		* The gap between the tiles, horizontally and vertically, e.g. to leave
@@ -10451,7 +11203,7 @@ var paper = (function() {
 		}
 		set spacing(spacing) {
 			this.#spacing = spacing == null ? null : new Size(spacing);
-			this._changed(Change.STYLE);
+			this._changed(ChangeFlag.PAINT);
 		}
 		/**
 		* The distance between the columns and between the rows of tiles, in tiles
@@ -10465,7 +11217,7 @@ var paper = (function() {
 		}
 		set pitch(pitch) {
 			this.#pitch = new Size(pitch);
-			this._changed(Change.STYLE);
+			this._changed(ChangeFlag.PAINT);
 		}
 		/**
 		* The shift of each row of tiles against the row above it, as `x`, or of
@@ -10484,7 +11236,7 @@ var paper = (function() {
 			const point = new Point(shift);
 			if (point.x && point.y) throw new Error(`Invalid shift: '${point}', rows and columns can't both be shifted.`);
 			this.#shift = point;
-			this._changed(Change.STYLE);
+			this._changed(ChangeFlag.PAINT);
 		}
 		/**
 		* Specifies whether the tiles on the right lie over the tiles on their left
@@ -10499,7 +11251,7 @@ var paper = (function() {
 		}
 		set rightInFront(rightInFront) {
 			this.#rightInFront = rightInFront;
-			this._changed(Change.STYLE);
+			this._changed(ChangeFlag.PAINT);
 		}
 		/**
 		* Specifies whether the rows of tiles lie over the rows above them where
@@ -10513,7 +11265,7 @@ var paper = (function() {
 		}
 		set bottomInFront(bottomInFront) {
 			this.#bottomInFront = bottomInFront;
-			this._changed(Change.STYLE);
+			this._changed(ChangeFlag.PAINT);
 		}
 		/**
 		* Returns a copy of the pattern, with a copy of its item and its name.
@@ -10533,13 +11285,10 @@ var paper = (function() {
 		equals(pattern) {
 			return pattern === this || pattern instanceof PatternDefinition && this._item.equals(pattern._item) && equals(this._getOptions(), pattern._getOptions());
 		}
-		_toCanvasStyle(ctx, matrix) {
-			const transform = ctx.getTransform();
-			const device = new Matrix(transform.a, transform.b, transform.c, transform.d, 0, 0).append(matrix);
-			const scale = max$19(hypot$4(device.a, device.b), hypot$4(device.c, device.d));
-			const level = ceil$4(log2(scale) * levelsPerOctave - EPSILON);
+		_getTileCanvas(scale) {
 			const repeat = this._getRepeat();
-			if (!repeat) return "rgba(0,0,0,0)";
+			if (!repeat) return null;
+			const level = ceil$2(log2(max$18(scale, EPSILON)) * levelsPerOctave - EPSILON);
 			const { bounds } = repeat;
 			const size = bounds.size.multiply(2 ** (level / levelsPerOctave)).ceil();
 			let canvas = this.#canvases[level];
@@ -10560,6 +11309,19 @@ var paper = (function() {
 					tileCtx.restore();
 				}
 			}
+			return {
+				canvas,
+				bounds,
+				size
+			};
+		}
+		_toCanvasStyle(ctx, matrix) {
+			const transform = ctx.getTransform();
+			const device = new Matrix(transform.a, transform.b, transform.c, transform.d, 0, 0).append(matrix);
+			const scale = max$18(hypot$4(device.a, device.b), hypot$4(device.c, device.d));
+			const tile = this._getTileCanvas(scale);
+			if (!tile) return "rgba(0,0,0,0)";
+			const { canvas, bounds, size } = tile;
 			const pattern = ctx.createPattern(canvas, "repeat");
 			const placement = matrix.appended(new Matrix().translate(bounds.point).scale(bounds.size.divide(size)));
 			transform.a = placement.a;
@@ -10590,11 +11352,11 @@ var paper = (function() {
 				const { matrix } = repeat;
 				const area = new Rectangle(rect.topLeft.subtract(bounds.bottomRight).add(GEOMETRIC_EPSILON), rect.bottomRight.subtract(bounds.topLeft).subtract(GEOMETRIC_EPSILON));
 				const range = matrix.inverted()._transformBounds(area);
-				for (let y = floor$4(range.top); y <= ceil$4(range.bottom); y++) for (let x = floor$4(range.left); x <= ceil$4(range.right); x++) {
+				for (let y = floor$2(range.top); y <= ceil$2(range.bottom); y++) for (let x = floor$2(range.left); x <= ceil$2(range.right); x++) {
 					const offset = matrix._transformPoint(new Point(x, y));
 					if (area.contains(offset)) offsets.push(offset);
 				}
-				const getRow = (offset) => floor$4(offset.y / matrix.d + GEOMETRIC_EPSILON);
+				const getRow = (offset) => floor$2(offset.y / matrix.d + GEOMETRIC_EPSILON);
 				const rowOrder = this.#bottomInFront ? 1 : -1;
 				const columnOrder = this.#rightInFront ? 1 : -1;
 				offsets.sort((a, b) => (getRow(a) - getRow(b)) * rowOrder || (a.x - b.x) * columnOrder);
@@ -10624,8 +11386,8 @@ var paper = (function() {
 		let fraction = [0, 1];
 		let closest = Infinity;
 		for (let denominator = 1; denominator <= maxDenominator; denominator++) {
-			const numerator = round$1(value * denominator);
-			const distance = abs$16(value - numerator / denominator);
+			const numerator = round(value * denominator);
+			const distance = abs$15(value - numerator / denominator);
 			if (distance < closest - 1e-12) {
 				fraction = [numerator, denominator];
 				closest = distance;
@@ -10686,11 +11448,11 @@ var paper = (function() {
 			if (this._name) props.name = this._name;
 			return props;
 		}
-		_changed(flags = Change.STYLE) {
-			withoutChangeLogging(() => {
+		_changed(flags = ChangeFlag.PAINT) {
+			super._changed(flags);
+			if (flags & ~ChangeFlag.METADATA) this._notifyUsers(() => {
 				for (const color of this.#owners) color._swatchChanged();
 			});
-			super._changed(flags);
 		}
 		/**
 		* Returns a copy of the swatch, which colors don't refer to.
@@ -10733,7 +11495,7 @@ var paper = (function() {
 			if (value && /^(gradient|pattern)$/.test(value.type)) throw new Error(`Invalid swatch color: '${value.type}'.`);
 			this.#color = value && Color._setOwner(value, this);
 			if (value) this.#setGradient(null);
-			this._changed(Change.STYLE);
+			this._changed(ChangeFlag.PAINT);
 		}
 		/**
 		* The gradient of a gradient swatch, or `null` for a solid swatch. Setting
@@ -10749,7 +11511,7 @@ var paper = (function() {
 				Color._setOwner(this.#color, null);
 				this.#color = null;
 			}
-			this._changed(Change.STYLE);
+			this._changed(ChangeFlag.PAINT);
 		}
 		#setGradient(gradient) {
 			if (gradient !== this.#gradient) {
@@ -10773,7 +11535,7 @@ var paper = (function() {
 		strokeScaling: true,
 		miterLimit: 10,
 		dashOffset: 0,
-		dashArray: [],
+		dashArray: Object.freeze([]),
 		dashAlignment: "exact",
 		paintOrder: "fill",
 		shadowColor: null,
@@ -10832,33 +11594,40 @@ var paper = (function() {
 	};
 	const autoLineHeight = 1.2;
 	const flags = {
-		strokeWidth: Change.STROKE,
-		strokeCap: Change.STROKE,
-		strokeJoin: Change.STROKE,
-		strokeAlignment: Change.STROKE,
-		dashArray: Change.STROKE,
-		dashOffset: Change.STROKE,
-		dashAlignment: Change.STROKE,
-		strokeScaling: Change.STROKE | Change.GEOMETRY,
-		miterLimit: Change.STROKE,
-		shadowColor: Change.STROKE,
-		shadowBlur: Change.STROKE,
-		shadowOffset: Change.STROKE
+		strokeColor: ChangeFlag.STROKE | ChangeFlag.PAINT,
+		strokeWidth: ChangeFlag.STROKE,
+		strokeCap: ChangeFlag.STROKE,
+		strokeJoin: ChangeFlag.STROKE,
+		strokeAlignment: ChangeFlag.STROKE,
+		dashArray: ChangeFlag.STROKE,
+		dashOffset: ChangeFlag.STROKE,
+		dashAlignment: ChangeFlag.STROKE,
+		strokeScaling: ChangeFlag.STROKE | ChangeFlag.GEOMETRY,
+		miterLimit: ChangeFlag.STROKE,
+		fillRule: ChangeFlag.STROKE | ChangeFlag.PAINT,
+		shadowColor: ChangeFlag.STROKE | ChangeFlag.PAINT,
+		shadowBlur: ChangeFlag.STROKE,
+		shadowOffset: ChangeFlag.STROKE
 	};
 	const styleKeys = Object.keys(groupStyleDefaults);
 	const colorKeys = new Set(styleKeys.filter((key) => key.endsWith("Color")));
-	for (const key of styleKeys) if (!(key in itemStyleDefaults) && key !== "underline" && key !== "strikethrough") flags[key] = Change.GEOMETRY;
+	const pointKeys = /* @__PURE__ */ new Set(["shadowOffset", "letterScaling"]);
+	const strokeKeys = styleKeys.filter((key) => /^(stroke|dash|miter|fillRule)/.test(key) && !colorKeys.has(key));
+	const itemStyleKeys = Object.keys(itemStyleDefaults);
+	for (const key of styleKeys) if (!(key in itemStyleDefaults) && key !== "underline" && key !== "strikethrough") flags[key] = ChangeFlag.GEOMETRY;
 	function defineStyleAccessors(ctor) {
 		for (const key of Style.keys) inject(ctor.prototype, {
 			get [key]() {
-				return this._style._get(key);
+				return this.style._get(key);
 			},
 			set [key](value) {
-				this._style._set(key, value);
+				this.style._set(key, value);
 			}
 		});
 	}
 	const inheritedStyles = [];
+	let inheritedFlags = 0;
+	const maxInherited = 1e3;
 	/**
 	* Calls the callback with the style providing the values that the styles read
 	* meanwhile leave unset, and returns its result.
@@ -10866,21 +11635,59 @@ var paper = (function() {
 	* @private
 	*/
 	function withInheritedStyle(style, callback) {
+		const styleFlags = getSetFlags(style);
+		if (!styleFlags) return callback();
+		const outerFlags = inheritedFlags;
 		inheritedStyles.push(style);
+		inheritedFlags |= styleFlags;
 		try {
 			return callback();
 		} finally {
 			inheritedStyles.pop();
+			inheritedFlags = outerFlags;
 		}
 	}
 	/**
-	* Returns whether styles read now take unset values from a symbol item, see
-	* {@link withInheritedStyle()}.
+	* Returns whether styles read now may take unset values from a symbol item,
+	* see {@link withInheritedStyle()}: any values, or only those whose changes
+	* have one of the flags. What depends on these can't be kept on the items, as
+	* all placements of a symbol share them.
 	*
 	* @private
 	*/
-	function isInheritingStyle() {
-		return inheritedStyles.length > 0;
+	function isInheritingStyle(flags = -1) {
+		return (inheritedFlags & flags) !== 0;
+	}
+	/**
+	* Returns a key for what depends on the style of an item, which tells apart
+	* the values that symbol items provide for the style keys. It is empty if
+	* there are none, and `null` if a gradient or pattern is among them, as these
+	* can change in place.
+	*
+	* @private
+	*/
+	function getInheritedKey(keys) {
+		let inheritedKey = "";
+		if (isInheritingStyle()) for (const key of keys) {
+			const style = getInheritedStyle(key);
+			if (style) {
+				const valueKey = getValueKey(style._getOwn(key));
+				if (valueKey === null) return null;
+				inheritedKey += `${key}:${valueKey};`;
+			}
+		}
+		return inheritedKey;
+	}
+	/**
+	* Adds a result to those that an item keeps by their inherited values, see
+	* {@link getInheritedKey()}, and returns it.
+	*
+	* @private
+	*/
+	function keepInherited(results, key, result) {
+		if (results.size >= maxInherited) results.clear();
+		results.set(key, result);
+		return result;
 	}
 	/**
 	* Style is used for changing the visual styles of items
@@ -10948,6 +11755,7 @@ var paper = (function() {
 		static keys = styleKeys;
 		_values = {};
 		_defaults = groupStyleDefaults;
+		_paint;
 		#owner = null;
 		#project;
 		/**
@@ -10974,55 +11782,58 @@ var paper = (function() {
 			const values = isStyle ? style._values : style;
 			for (const key in values) if (key in this._defaults) {
 				const value = values[key];
-				this[key] = isStyle ? cloneValue(value) : value;
+				this[key] = isStyle && value instanceof Color ? value.clone() : value;
 			}
 			return this;
 		}
+		_copy(style) {
+			for (const key of Object.keys(this._values)) if (style._values[key] === void 0) this._set(key, void 0);
+			this.set(style);
+		}
 		_set(key, value) {
 			const owner = this.#owner;
+			const isColor = colorKeys.has(key);
+			if (!isColor) value = getOwnValue(key, value);
 			const styles = owner?._getStylesToSet?.(key) ?? owner?._getStyles(key);
 			if (styles) for (const style of styles) style._set(key, value);
 			if ((key === "selectedColor" || !styles) && key in this._defaults) {
 				const old = this._values[key];
-				if (old !== value) {
-					if (colorKeys.has(key)) {
+				if (isColor ? old !== value : !equals(old, value)) {
+					if (isColor) {
 						if (old instanceof Color) {
 							Color._setOwner(old, null);
 							old._canvasStyle = null;
 						}
+						if (isSharedColor(value)) value = new Color(value);
 						if (value instanceof Color) value = Color._setOwner(value, owner, styles && key, true);
 					}
 					this._values[key] = value;
-					owner?._changed(flags[key] || Change.STYLE);
+					this._paint = void 0;
+					owner?._changed(getChangeFlags(key));
 				}
 			}
 		}
 		_get(key) {
 			const owner = this.#owner;
 			const styles = owner?._getStyles(key);
-			if (styles) {
-				const value = getMergedValue(styles, key);
-				return value && colorKeys.has(key) ? Color._setOwner(value, owner, key) : value;
-			} else return this._getOwn(key);
+			const value = styles ? getMergedValue(styles, key) : this._getOwn(key);
+			return value instanceof Point ? new LinkedPoint(value.x, value.y, this, key) : styles && value && colorKeys.has(key) ? Color._setOwner(value, owner, key) : value;
 		}
 		_getOwn(key) {
 			const defaults = this._defaults;
 			let value = this._values[key];
 			if (value === void 0) {
 				if (!(key in defaults)) return void 0;
-				for (let i = inheritedStyles.length - 1; i >= 0; i--) {
-					const style = inheritedStyles[i];
-					if (style._values[key] !== void 0) return style._get(key);
-				}
+				const style = getInheritedStyle(key);
+				if (style) return style._getOwn(key);
 				const def = defaults[key];
 				if (def === null || typeof def !== "object") return def;
 				value = cloneValue(def);
-			} else if (value !== null) {
-				const ctor = colorKeys.has(key) ? Color : key === "shadowOffset" ? Point : null;
-				if (!ctor) return value;
-				if (value.constructor !== ctor) this._values[key] = value = new ctor(value);
-			}
+			} else if (value !== null && colorKeys.has(key) && value.constructor !== Color) this._values[key] = value = new Color(value);
 			return value instanceof Color ? Color._setOwner(value, this.#owner) : value;
+		}
+		_getPaint() {
+			return isInheritingStyle() ? resolvePaint(this) : this._paint ??= resolvePaint(this);
 		}
 		_transformColors(matrix, options) {
 			for (const key of ["fillColor", "strokeColor"]) {
@@ -11116,14 +11927,81 @@ var paper = (function() {
 	function hasUnit(size) {
 		return isNaN(+size);
 	}
+	function isSharedColor(value) {
+		const [first] = Array.isArray(value) ? value : [value];
+		return first instanceof Base$1 && !(first instanceof Color) || /^(swatch|gradient|pattern)$/.test(first) || isPlainObject(first) && !!(first.swatch || first.gradient || first.pattern || first.stops);
+	}
+	function getOwnValue(key, value) {
+		return pointKeys.has(key) && value != null && !(key === "letterScaling" && typeof value === "number") ? new Point(value) : getFrozenCopy(value);
+	}
 	function getMergedValue(styles, key) {
 		const value = styles[0]?._get(key);
 		return styles.slice(1).every((style) => equals(style._get(key), value)) ? value : void 0;
 	}
+	function getSetFlags(style) {
+		const values = style._values;
+		let setFlags = 0;
+		for (const key in values) if (values[key] !== void 0) setFlags |= getChangeFlags(key);
+		return setFlags;
+	}
+	function getInheritedStyle(key) {
+		for (let i = inheritedStyles.length - 1; i >= 0; i--) {
+			const style = inheritedStyles[i];
+			if (style._values[key] !== void 0) return style;
+		}
+		return null;
+	}
+	function getValueKey(value) {
+		if (value instanceof Color) {
+			const { type } = value;
+			return type === "gradient" || type === "pattern" ? null : `${type},${value.components}`;
+		} else return value instanceof Point ? `${value.x},${value.y}` : `${value}`;
+	}
+	function getChangeFlags(key) {
+		return flags[key] || ChangeFlag.PAINT;
+	}
+	function resolvePaint(style) {
+		const fill = style._getOwn("fillColor");
+		const strokeColor = style._getOwn("strokeColor");
+		const strokeWidth = strokeColor && strokeColor.alpha > 0 ? style._getOwn("strokeWidth") : 0;
+		let stroke = null;
+		if (strokeColor && strokeWidth > 0) {
+			const dashArray = style._getOwn("dashArray");
+			stroke = {
+				color: strokeColor,
+				width: strokeWidth,
+				join: style._getOwn("strokeJoin"),
+				cap: style._getOwn("strokeCap"),
+				miterLimit: style._getOwn("miterLimit"),
+				dashArray: dashArray?.length ? dashArray : null,
+				dashOffset: style._getOwn("dashOffset"),
+				dashAlignment: style._getOwn("dashAlignment"),
+				scaling: style._getOwn("strokeScaling")
+			};
+		}
+		const shadowColor = style._getOwn("shadowColor");
+		let shadow = null;
+		if (shadowColor && shadowColor.alpha > 0) {
+			const shadowBlur = style._getOwn("shadowBlur");
+			const shadowOffset = style._getOwn("shadowOffset");
+			if (shadowBlur > 0 || !shadowOffset.isZero()) shadow = {
+				color: shadowColor,
+				blur: shadowBlur,
+				offset: shadowOffset
+			};
+		}
+		return {
+			fill: fill && fill.alpha > 0 ? fill : null,
+			fillRule: style._getOwn("fillRule"),
+			paintOrder: style._getOwn("paintOrder"),
+			stroke,
+			shadow
+		};
+	}
 
 //#endregion
 //#region package.json
-	var version$1 = "1.0.0-rc.5";
+	var version$1 = "1.0.0-rc.6";
 
 //#endregion
 //#region src/scope/PaperScope.ts
@@ -11293,9 +12171,9 @@ var paper = (function() {
 		* with, or an ID string by which to find the element, or the size of the
 		* canvas to be created for usage in a web worker.
 		*/
-		setup(element) {
+		setup(element, options) {
 			this.activate();
-			this.project = new Project(element);
+			this.project = new Project(element, options);
 			return this;
 		}
 		/**
@@ -11342,6 +12220,9 @@ var paper = (function() {
 		*/
 		static get(id) {
 			return PaperScope.#scopes[id] ?? null;
+		}
+		static _getScopes() {
+			return Object.values(PaperScope.#scopes);
 		}
 		static {
 			registerClasses$1({ PaperScope: this });
@@ -11428,7 +12309,7 @@ var paper = (function() {
 
 //#endregion
 //#region src/item/Item.ts
-	const { min: min$17, max: max$18 } = Math;
+	const { min: min$16, max: max$17 } = Math;
 	const previewBoundsOptions = {
 		stroke: true,
 		shadow: true
@@ -11501,7 +12382,6 @@ var paper = (function() {
 		_alignedDashes;
 		_parentGlobalMatrix;
 		_boundsCache;
-		_updateVersion;
 		_symbol;
 		_drawnArea;
 		constructor(props, point) {
@@ -11517,7 +12397,7 @@ var paper = (function() {
 			const { project: activeProject, settings } = getScope();
 			const project = hasProps && props.project || activeProject;
 			if (!project) throw new Error("Unable to create an item without a project. Call paper.setup() or create a Project first.");
-			this._id = internal ? null : getUID();
+			this._id = internal ? null : getUid();
 			this._parent = this._index = null;
 			if (point) matrix.translate(point);
 			matrix._owner = this;
@@ -11551,15 +12431,15 @@ var paper = (function() {
 				...exclude,
 				children: true
 			} : exclude;
-			const serializeFields = (fields) => {
+			const serializeFields = (fields, source = self) => {
 				for (const key in fields) {
 					const isData = key === "data";
-					const value = isData ? this._data ?? {} : self[key];
+					const value = isData ? this._data ?? {} : key === "selected" ? !!(this._selection & ItemSelection.ITEM) : source[key];
 					if (!excluded?.[key] && !equals(value, fields[key])) props[key] = serialize(value, nested, !isData, dictionary);
 				}
 			};
 			serializeFields(this._serializeFields);
-			serializeFields(this._getStyleFields());
+			serializeFields(this._getStyleFields(), this._style);
 			return [this.className, props];
 		}
 		/**
@@ -11572,23 +12452,25 @@ var paper = (function() {
 			const symbol = this._symbol;
 			const cacheParent = this._parent ?? symbol;
 			const project = this._project;
-			if (flags & ChangeFlag.GEOMETRY) {
-				this._bounds = this._position = this._decomposed = void 0;
-				if (!(flags & ChangeFlag.MATRIX)) this._outline = void 0;
-			} else if (flags & ChangeFlag.STROKE) this._bounds = void 0;
-			if (flags & (ChangeFlag.GEOMETRY | ChangeFlag.STROKE)) this._alignedDashes = void 0;
-			if (flags & ChangeFlag.MATRIX) this._globalMatrix = void 0;
-			if (cacheParent && flags & (ChangeFlag.GEOMETRY | ChangeFlag.STROKE)) clearBoundsCache(cacheParent);
+			const isGeometry = flags & (ChangeFlag.GEOMETRY | ChangeFlag.CHILDREN);
+			if (isGeometry || flags & ChangeFlag.TRANSFORM) this._bounds = this._position = this._decomposed = void 0;
+			else if (flags & ChangeFlag.STROKE) this._bounds = void 0;
+			if (isGeometry) this._outline = void 0;
+			if (flags & ChangeFlag.PAINT && this._style) this._style._paint = void 0;
+			if (isGeometry || flags & (ChangeFlag.TRANSFORM | ChangeFlag.STROKE)) {
+				this._alignedDashes = void 0;
+				if (cacheParent) clearBoundsCache(cacheParent);
+			}
+			if (flags & ChangeFlag.TRANSFORM) this._globalMatrix = void 0;
 			if (flags & ChangeFlag.CHILDREN) clearBoundsCache(this);
-			if (flags & ChangeFlag.APPEARANCE) for (let item = this; item; item = item._parent) {
+			if (flags & ~ChangeFlag.METADATA) for (let item = this; item; item = item._parent) {
 				if (item._buffer) item._buffer.matrix = null;
-				item._effectOutput = void 0;
+				item._effectOutputs = void 0;
 				if (item._symbol && item !== this) item._symbol._changed(flags);
 				if (!(item instanceof Layer) && item._textWrap) item.layer?._updateTextWrap();
 			}
-			const isOwner = this._getChangeOwner() === this;
-			if (project) project._changed(flags, isOwner ? this : void 0);
-			if (!isOwner) this._parent._changed(flags);
+			if (this._getChangeOwner() === this) project?._changed(flags, this);
+			else this._parent._changed(flags);
 			if (symbol) symbol._changed(flags);
 		}
 		_getChangeOwner() {
@@ -11652,7 +12534,7 @@ var paper = (function() {
 			const owner = this._getOwner();
 			if (name && owner) addNamed(owner._children, owner._namedChildren, name, this);
 			this._name = name || null;
-			this._changed(ChangeFlag.ATTRIBUTE);
+			this._changed(ChangeFlag.METADATA);
 		}
 		/**
 		* The path style of the item.
@@ -11751,7 +12633,7 @@ var paper = (function() {
 					...isPlainObject(wrap) ? wrap : null
 				} : null;
 				this.layer?._updateTextWrap(this);
-				this._changed(Change.ATTRIBUTE);
+				this._changed(ChangeFlag.METADATA);
 			}
 		}
 		/**
@@ -11767,7 +12649,7 @@ var paper = (function() {
 			if (selection !== this._selection) {
 				this._selection = selection;
 				this._project._updateSelection(this);
-				this._project._changed(Change.SELECTION, this._getChangeOwner());
+				this._project._changed(ChangeFlag.SELECTION, this._getChangeOwner());
 			}
 		}
 		_changeSelection(flag, selected) {
@@ -11775,9 +12657,11 @@ var paper = (function() {
 			this.selection = selected ? selection | flag : selection & ~flag;
 		}
 		/**
-		* Specifies whether the item is selected. This will also return `true` for
-		* {@link Group} items if they are partially selected, e.g. groups
-		* containing selected or partially selected paths.
+		* Specifies whether the item is selected. Groups, layers and compound paths
+		* are selected by their own state only, and setting it leaves their
+		* descendants as they are. A {@link Path} is also selected while any of its
+		* segments is. Use {@link #fullySelected} to select or check an item and
+		* all its descendants.
 		*
 		* Paper.js draws the visual outlines of selected items on top of your
 		* project. This can be useful for debugging, as it allows you to see the
@@ -11799,7 +12683,7 @@ var paper = (function() {
 		* path.selected = true; // Select the path
 		*/
 		get selected() {
-			return !!(this._selection & ItemSelection.ITEM);
+			return !!(this._selection & (ItemSelection.ITEM | ItemSelection.SEGMENTS));
 		}
 		set selected(selected) {
 			this._changeSelection(ItemSelection.ITEM, selected);
@@ -11830,11 +12714,11 @@ var paper = (function() {
 			if (this._clipMask !== (clipMask = !!clipMask)) {
 				this._clipMask = clipMask;
 				if (clipMask) {
-					this.fillColor = null;
-					this.strokeColor = null;
+					this._style._set("fillColor", null);
+					this._style._set("strokeColor", null);
 				}
-				this._changed(Change.ATTRIBUTE);
-				this._parent?._changed(ChangeFlag.CLIPPING);
+				this._changed(ChangeFlag.COMPOSITE);
+				this._parent?._changed(ChangeFlag.CHILDREN);
 			}
 		}
 		/**
@@ -12156,7 +13040,7 @@ var paper = (function() {
 				recursively: true,
 				isDirect: true
 			});
-			else this._changed(Change.MATRIX);
+			else this._changed(ChangeFlag.TRANSFORM);
 		}
 		_bakeMatrix() {
 			transformItem(this, null, {
@@ -12591,14 +13475,15 @@ var paper = (function() {
 		* matrix when copying all attributes
 		*/
 		copyAttributes(source, excludeMatrix) {
-			this.style = source._style;
+			this.style._copy(source._style);
 			const self = this;
 			const other = source;
 			for (const key of this._attributes) if (Object.hasOwn(source, key)) self[key] = other[key];
 			if (!excludeMatrix) setMatrix(this._matrix._values, ...source._matrix._values);
 			this.applyMatrix = source._applyMatrix;
 			this.pivot = source.pivot;
-			this.selection = source._selection;
+			const { SEGMENTS } = ItemSelection;
+			this.selection = source._selection & ~SEGMENTS | this._selection & SEGMENTS;
 			const data = source._data;
 			const name = source._name;
 			const effects = source._effects;
@@ -12912,8 +13797,15 @@ var paper = (function() {
 		getItem(options) {
 			return getItems(this, options, this._matrix, 1)[0] ?? null;
 		}
+		exportJson(options) {
+			return exportJson(this, options);
+		}
+		/**
+		* @deprecated use {@link #exportJson()} instead
+		*/
 		exportJSON(options) {
-			return exportJSON(this, options);
+			deprecate("Item#exportJSON() is deprecated, use Item#exportJson() instead.");
+			return this.exportJson(options);
 		}
 		/**
 		* Imports (deserializes) the stored JSON data into this item. If the data
@@ -12928,33 +13820,46 @@ var paper = (function() {
 		* @return the item itself if the data was imported into it, else the
 		*     imported item added as its child, or `null` if it can't have children
 		*/
-		importJSON(json) {
-			return this._importJSON(json);
+		importJson(json) {
+			return this._importJson(json);
 		}
-		_importJSON(json, exclude) {
+		/**
+		* @deprecated use {@link #importJson()} instead
+		*/
+		importJSON(json) {
+			deprecate("Item#importJSON() is deprecated, use Item#importJson() instead.");
+			return this.importJson(json);
+		}
+		_importJson(json, exclude) {
 			const data = typeof json === "string" ? JSON.parse(json) : json;
 			const { root } = splitDictionary(data);
 			const props = root?.[0] === this.className && root[1];
 			if (isPlainObject(props)) {
 				const item = new this.constructor(Item.NO_INSERT);
-				const fields = {
-					...this._serializeFields,
-					...this._getStyleFields()
-				};
 				const defaults = {};
-				const self = this;
-				const other = item;
-				for (const key in fields) if (!(key in props) && !exclude?.[key] && !equals(self[key], other[key])) defaults[key] = other[key];
-				this.set(defaults);
+				const addDefaults = (fields, self, other) => {
+					for (const key in fields) if (!(key in props) && !exclude?.[key] && !equals(self[key], other[key])) defaults[key] = other[key];
+				};
+				addDefaults(this._serializeFields, this, item);
+				addDefaults(this._getStyleFields(), this._style, item._style);
+				this._setImported(defaults);
 			}
 			const hosting = this._project._hosting;
-			const result = importJSONInto(data, this, hosting && ((key) => hosting.getDefinition(key)), exclude);
+			const result = importJsonInto(data, this, hosting && ((key) => hosting.getDefinition(key)), exclude);
 			return result !== this ? this.addChild(result) : result;
+		}
+		_setImported(props, exclude) {
+			if (this.style !== this._style) {
+				this._style.set(props);
+				exclude = { ...exclude };
+				for (const key of Style.keys) exclude[key] = true;
+			}
+			return this.set(props, exclude);
 		}
 		/**
 		* Exports the item with its content and child items as an SVG DOM. With
 		* `options.bounds` or `options.matrix`, the item is wrapped in an `<svg>`
-		* element sized to the bounds, as {@link Project#exportSVG(options)} does.
+		* element sized to the bounds, as {@link Project#exportSvg(options)} does.
 		*
 		* @option [options.bounds] {String|Rectangle} the bounds of the area to
 		*     export, either as a string ({@values 'view', 'content'}), or a
@@ -12983,20 +13888,31 @@ var paper = (function() {
 		* @option [options.reduceAttributes=true] {Boolean} whether to only include
 		*     style attributes in the SVG output that differ from their parents,
 		*     or to always include them (much faster but leading to redundancies).
+		* @option [options.groupStyles=true] {Boolean} whether to include merged
+		*     child style attributes on group elements; when `false`, styles are
+		*     written on leaf items only (as used by the live SVG renderer).
 		* @option [options.processNode] {Function} the function to process the
-		*     SVG node made for each exported item, receiving an object with the
-		*     `item` and its `node`: It can change the node, e.g. to add attributes
-		*     that Paper.js doesn't export, or return a node to replace it with. It
-		*     is called before the item's name, style, visibility and data are set
-		*     on the node, which replace attributes of the same names.
+		*     SVG node description `{ tag, attributes, children }` made for each
+		*     exported item, receiving an object with the `item` and its `node`: It
+		*     can change the node, e.g. to add attributes that Paper.js doesn't
+		*     export, or return a node to replace it with. It is called before the
+		*     item's name, style, visibility and data are set on the node, which
+		*     replace attributes of the same names.
 		*
 		* @param [options] the export options
 		* @return the item converted to an SVG node or a `String`, depending on
 		*     `options.asString`, or `null` for items that SVG has no element
 		*     for, such as {@link HostItem}
 		*/
+		exportSvg(options) {
+			return getFeature("svg").exportItemSvg(this, options);
+		}
+		/**
+		* @deprecated use {@link #exportSvg()} instead
+		*/
 		exportSVG(options) {
-			return getFeature("svg").exportItemSVG(this, options);
+			deprecate("Item#exportSVG() is deprecated, use Item#exportSvg() instead.");
+			return this.exportSvg(options);
 		}
 		/**
 		* Converts the provided SVG content into Paper.js items and adds them to
@@ -13010,9 +13926,9 @@ var paper = (function() {
 		* The layers in SVG content that Paper.js exported come back as
 		* {@link Layer} items inside the imported group. To make them the layers
 		* of a project again, import the content with
-		* {@link Project#importSVG(svg)}.
+		* {@link Project#importSvg(svg)}.
 		*
-		* To load SVG from a URL or a file, see {@link #loadSVG(source)}.
+		* To load SVG from a URL or a file, see {@link #loadSvg(source)}.
 		*
 		* @option [options.expandShapes=false] {Boolean} whether imported shape
 		*     items should be expanded to path items
@@ -13021,12 +13937,12 @@ var paper = (function() {
 		*     images with CORS
 		* @option [options.fetchImages=true] {Boolean} whether `<image>` elements
 		*     that link to files or URLs are imported, loading their images, and
-		*     whether items stored by `exportSVG()` are restored rather than
+		*     whether items stored by `exportSvg()` are restored rather than
 		*     imported as drawn: Turn it off for untrusted SVG on servers, which
 		*     could otherwise read local files and make requests. Images inlined as
 		*     `data:` URLs are always imported
 		* @option [options.insert=true] {Boolean} whether the imported items should
-		*     be added to the item that `importSVG()` is called on
+		*     be added to the item that `importSvg()` is called on
 		* @option [options.applyMatrix={@link PaperScope#settings}.applyMatrix]
 		*     {Boolean} whether the imported items should have their transformation
 		*     matrices applied to their contents or not
@@ -13044,12 +13960,19 @@ var paper = (function() {
 		* @return the newly created Paper.js item containing the converted
 		*     SVG content
 		*/
+		importSvg(svg, options) {
+			return getFeature("svg").importSvg(svg, options, this);
+		}
+		/**
+		* @deprecated use {@link #importSvg()} instead
+		*/
 		importSVG(svg, options) {
-			return getFeature("svg").importSVG(svg, options, this);
+			deprecate("Item#importSVG() is deprecated, use Item#importSvg() instead.");
+			return this.importSvg(svg, options);
 		}
 		/**
 		* Loads SVG from a URL or a file, and imports it as
-		* {@link #importSVG(svg)} does, with the same options.
+		* {@link #importSvg(svg)} does, with the same options.
 		*
 		* URLs are fetched as they are, so validate URLs that come from untrusted
 		* sources first, especially on servers, where they could reach internal
@@ -13057,11 +13980,11 @@ var paper = (function() {
 		*
 		* @param source the URL of the SVG file to fetch, or a `File` to read,
 		*     e.g. from a file input
-		* @param [options] the import options, see {@link #importSVG(svg)}
+		* @param [options] the import options, see {@link #importSvg(svg)}
 		* @return a promise of the imported item
 		*/
-		async loadSVG(source, options) {
-			return await getFeature("svg").loadSVG(source, options, this);
+		async loadSvg(source, options) {
+			return await getFeature("svg").loadSvg(source, options, this);
 		}
 		/**
 		* {@grouptitle Hierarchy Operations}
@@ -13136,10 +14059,10 @@ var paper = (function() {
 					item._setProject(project);
 					item._installEvents(true);
 					if (name) item.name = name;
-					if (notifySelf) item._changed(Change.INSERTION);
+					if (notifySelf) item._changed(ChangeFlag.STRUCTURE);
 					project._view?._invalidate(item);
 				}
-				this._changed(Change.CHILDREN);
+				this._changed(ChangeFlag.CHILDREN);
 				return list;
 			}
 			return null;
@@ -13259,13 +14182,13 @@ var paper = (function() {
 			if (owner) {
 				if (this._name) this._removeNamed();
 				this._installEvents(false);
-				if (notifySelf && project._changes) this._changed(Change.INSERTION);
+				if (notifySelf && project._changes) this._changed(ChangeFlag.STRUCTURE);
 				project._view?._invalidate(this);
 				if (index != null) {
 					if (project._activeLayer === this) project._activeLayer = this.nextSibling ?? this.previousSibling;
 					splice(owner._children, null, index, 1);
 				}
-				if (notifyParent) owner._changed(Change.CHILDREN, this);
+				if (notifyParent) owner._changed(ChangeFlag.CHILDREN, this);
 				this._parent = null;
 				return true;
 			}
@@ -13299,7 +14222,7 @@ var paper = (function() {
 			if (!children) return null;
 			const removed = splice(children, null, start, (end ?? children.length) - start);
 			for (let i = removed.length - 1; i >= 0; i--) removed[i]._remove({ notifyParent: false });
-			if (removed.length > 0) this._changed(Change.CHILDREN);
+			if (removed.length > 0) this._changed(ChangeFlag.CHILDREN);
 			return removed;
 		}
 		/**
@@ -13318,8 +14241,11 @@ var paper = (function() {
 			const children = this._children;
 			if (children) {
 				children.reverse();
-				for (const [i, child] of children.entries()) child._index = i;
-				this._changed(Change.CHILDREN);
+				for (const [i, child] of children.entries()) {
+					child._index = i;
+					child._changed(ChangeFlag.STRUCTURE);
+				}
+				this._changed(ChangeFlag.CHILDREN);
 				this._project._hosting?.reordered(this);
 			}
 		}
@@ -13390,7 +14316,7 @@ var paper = (function() {
 			}
 			const list1 = getList(this);
 			const list2 = getList(item);
-			for (let i = 0, l = min$17(list1.length, list2.length); i < l; i++) if (list1[i] !== list2[i]) return list1[i]._index < list2[i]._index ? 1 : -1;
+			for (let i = 0, l = min$16(list1.length, list2.length); i < l; i++) if (list1[i] !== list2[i]) return list1[i]._index < list2[i]._index ? 1 : -1;
 			return 0;
 		}
 		/**
@@ -13541,6 +14467,9 @@ var paper = (function() {
 				...options
 			} : transform);
 		}
+		_transformColors(matrix, options) {
+			this._style._transformColors(matrix, options);
+		}
 		_transformContent(matrix, options) {
 			const children = this._children;
 			if (children) {
@@ -13676,7 +14605,7 @@ var paper = (function() {
 			if (fit === "fill") size = new Size(isScaling(hor) ? rect.width : bounds.width, isScaling(ver) ? rect.height : bounds.height);
 			else {
 				const ratios = [hor, ver].filter(isScaling);
-				const scale = ratios.length ? (fit === "cover" ? max$18 : min$17)(...ratios) : 1;
+				const scale = ratios.length ? (fit === "cover" ? max$17 : min$16)(...ratios) : 1;
 				size = bounds.size.multiply(scale);
 			}
 			const fitted = new Rectangle(new Point(), size);
@@ -13817,7 +14746,7 @@ var paper = (function() {
 			return this._locked;
 		}
 		set locked(locked) {
-			this._setAttribute("_locked", locked, ChangeFlag.ATTRIBUTE);
+			this._setAttribute("_locked", locked, ChangeFlag.METADATA);
 		}
 		/**
 		* Specifies whether the item is visible. When set to `false`, the item
@@ -13840,7 +14769,12 @@ var paper = (function() {
 			return this._visible;
 		}
 		set visible(visible) {
-			this._setAttribute("_visible", visible, Change.ATTRIBUTE | Change.GEOMETRY);
+			if (visible !== this._visible) {
+				this._visible = visible;
+				this._changed(ChangeFlag.COMPOSITE);
+				const cacheParent = this._parent ?? this._symbol;
+				if (cacheParent) clearBoundsCache(cacheParent);
+			}
 		}
 		/**
 		* The blend mode with which the item is composited onto the canvas. Both
@@ -13886,7 +14820,7 @@ var paper = (function() {
 			return this._blendMode;
 		}
 		set blendMode(blendMode) {
-			this._setAttribute("_blendMode", blendMode, Change.ATTRIBUTE);
+			this._setAttribute("_blendMode", blendMode, ChangeFlag.COMPOSITE);
 		}
 		/**
 		* The opacity of the item as a value between `0` and `1`.
@@ -13916,7 +14850,7 @@ var paper = (function() {
 			return this._opacity;
 		}
 		set opacity(opacity) {
-			this._setAttribute("_opacity", opacity, Change.ATTRIBUTE);
+			this._setAttribute("_opacity", opacity, ChangeFlag.COMPOSITE);
 		}
 		/**
 		* Specifies whether the item functions as a guide. When set to `true`, the
@@ -13930,7 +14864,7 @@ var paper = (function() {
 			return this._guide;
 		}
 		set guide(guide) {
-			this._setAttribute("_guide", guide, Change.ATTRIBUTE);
+			this._setAttribute("_guide", guide, ChangeFlag.COMPOSITE);
 		}
 		/**
 		* The bounding rectangle of the item including handles.
@@ -14196,23 +15130,23 @@ var paper = (function() {
 		}
 	};
 	/**
-	* Imports (deserializes) the JSON data of a value that `exportJSON()`,
-	* {@link Item#exportJSON(options)} or {@link Project#exportJSON(options)}
+	* Imports (deserializes) the JSON data of a value that `exportJson()`,
+	* {@link Item#exportJson(options)} or {@link Project#exportJson(options)}
 	* exported. Items are created without being inserted, except for layers,
 	* which go into the active project.
 	*
 	* @param json the JSON data to import
 	* @return the imported value
 	*/
-	function importJSON(json) {
-		return importJSONInto(json);
+	function importJson(json) {
+		return importJsonInto(json);
 	}
-	function importJSONInto(json, target, resolve, exclude) {
+	function importJsonInto(json, target, resolve, exclude) {
 		return deserialize(typeof json === "string" ? JSON.parse(json) : json, (ctor, args, isRoot) => {
 			if (isRoot && target?.constructor === ctor) {
 				const item = target;
 				target = null;
-				return item.set(args[0], exclude);
+				return item._setImported(args[0], exclude);
 			}
 			const isLayer = ctor === Layer || ctor.prototype instanceof Layer;
 			if (args.length === 1 && ctor.prototype instanceof Item && !isLayer && isPlainObject(args[0])) args[0].insert = false;
@@ -14247,7 +15181,7 @@ var paper = (function() {
 		}
 		_changed(flags) {
 			super._changed(flags);
-			if (flags & (ChangeFlag.CHILDREN | ChangeFlag.CLIPPING)) this._clipItem = void 0;
+			if (flags & ChangeFlag.CHILDREN) this._clipItem = void 0;
 		}
 		_getClipItem() {
 			let clipItem = this._clipItem;
@@ -14327,7 +15261,7 @@ var paper = (function() {
 		}
 		set isolated(isolated) {
 			this._isolated = !!isolated;
-			this._changed(Change.ATTRIBUTE);
+			this._changed(ChangeFlag.COMPOSITE);
 		}
 		/**
 		* Specifies whether the group is buffered: when a view draws it, it draws
@@ -14393,24 +15327,14 @@ var paper = (function() {
 		set buffered(buffered) {
 			this._buffered = !!buffered;
 			this._buffer = null;
-			this._changed(Change.ATTRIBUTE);
-		}
-		get selected() {
-			return this._children.some((child) => child.selected) || super.selected;
-		}
-		set selected(selected) {
-			for (const child of this._children) child.selected = selected;
-			super.selected = selected;
+			this._changed(ChangeFlag.COMPOSITE);
 		}
 		_remove(options) {
 			this._buffer = null;
 			return super._remove(options);
 		}
 		_serialize(options, dictionary) {
-			return super._serialize(options, dictionary, {
-				isolated: !this._isolated,
-				selected: !super.selected
-			});
+			return super._serialize(options, dictionary, { isolated: !this._isolated });
 		}
 		_getBounds(matrix, options) {
 			const clipItem = this._getClipItem();
@@ -14425,11 +15349,12 @@ var paper = (function() {
 			return !clipItem || clipItem.contains(point) ? super._hitTestChildren(point, options, viewMatrix, clipItem) : null;
 		}
 		_hitTestSelf(point, options, viewMatrix) {
-			if (options.match || options.class || options.all) {
+			if (options.match || options.class || options.selected || options.all) {
 				const result = this._hitTestChildren(point, Object.assign(Object.create(options), {
 					all: null,
 					match: null,
-					class: null
+					class: null,
+					selected: false
 				}), viewMatrix);
 				if (result) result.item = this;
 				return result;
@@ -14453,6 +15378,12 @@ var paper = (function() {
 		_drawGeometry(ctx, matrix) {
 			const clipItem = this._getClipItem();
 			for (const child of this._children) if (child !== clipItem) drawGeometry(child, ctx, matrix);
+		}
+		_drawSelected(ctx, matrix, size) {
+			for (const child of this._children) if (!child.selected && isItemShown(child)) {
+				const childMatrix = child._matrix;
+				drawItemSelected(child, ctx, childMatrix.isIdentity() ? matrix : matrix.appended(childMatrix), size);
+			}
 		}
 		static {
 			registerClasses$1({ Group: this });
@@ -14527,6 +15458,7 @@ var paper = (function() {
 				else delete items[item.id];
 			}
 			this._textWrapVersion++;
+			this._project._view?._invalidate();
 		}
 		static {
 			registerClasses$1({ Layer: this });
@@ -14536,7 +15468,7 @@ var paper = (function() {
 
 //#endregion
 //#region src/item/Shape.ts
-	const { hypot: hypot$3, min: min$16, max: max$17, PI: PI$4 } = Math;
+	const { hypot: hypot$3, min: min$15, max: max$16, PI: PI$4 } = Math;
 	const cornerSigns = [
 		[1, 1],
 		[-1, 1],
@@ -14600,7 +15532,7 @@ var paper = (function() {
 					size._set(radius * 2, radius * 2);
 					this._radius = radius;
 				} else this._radius = type === "ellipse" ? new Size(width / 2, height / 2) : Size.coerce(this._radius);
-				this._changed(Change.GEOMETRY);
+				this._changed(ChangeFlag.GEOMETRY);
 			}
 		}
 		/**
@@ -14624,7 +15556,7 @@ var paper = (function() {
 					this._radius = width / 2;
 				} else if (type === "ellipse") this._radius._set(width / 2, height / 2);
 				this._size._set(width, height);
-				this._changed(Change.GEOMETRY);
+				this._changed(ChangeFlag.GEOMETRY);
 			}
 		}
 		/**
@@ -14657,7 +15589,7 @@ var paper = (function() {
 					else this._size = new Size(radius.width * 2, radius.height * 2);
 				}
 			}
-			this._changed(Change.GEOMETRY);
+			this._changed(ChangeFlag.GEOMETRY);
 		}
 		isEmpty() {
 			return false;
@@ -14723,9 +15655,9 @@ var paper = (function() {
 		_getBounds(matrix, options) {
 			const { width, height } = this._size ?? new Size();
 			let rect = new Rectangle(-width / 2, -height / 2, width, height);
-			const style = this._style;
+			const { stroke } = this._style._getPaint();
 			const alignment = getStrokeAlignment(this);
-			const strokeRadius = options.stroke && style.hasStroke() && alignment !== "inside" && style.strokeWidth / (alignment === "outside" ? 1 : 2);
+			const strokeRadius = options.stroke && stroke && alignment !== "inside" && stroke.width / (alignment === "outside" ? 1 : 2);
 			if (matrix) {
 				if (this._type === "rectangle") rect = matrix._transformBounds(rect);
 				else {
@@ -14754,17 +15686,17 @@ var paper = (function() {
 			}
 		}
 		_hitTestSelf(point, options, viewMatrix, strokeMatrix) {
-			const style = this._style;
-			const hitStroke = options.stroke && style.hasStroke();
-			const hitFill = options.fill && !!style.fillColor;
+			const stroke = options.stroke ? this._style._getPaint().stroke : null;
+			const hitStroke = !!stroke;
+			const hitFill = options.fill && !!this.fillColor;
 			if (hitFill && !hitStroke && this._contains(point)) return new HitResult("fill", this);
 			if (this._type === "circle") {
 				const r = this._radius;
 				if (r <= 0) return null;
 				if (!strokeMatrix) {
-					const tolerance = max$17(options.tolerance, 0);
+					const tolerance = max$16(options.tolerance, 0);
 					const alignment = hitStroke ? getStrokeAlignment(this) : "center";
-					const strokeRadius = hitStroke ? style.strokeWidth / (alignment === "center" ? 2 : 1) : hitFill && tolerance > 0 ? 0 : null;
+					const strokeRadius = stroke ? stroke.width / (alignment === "center" ? 2 : 1) : hitFill && tolerance > 0 ? 0 : null;
 					const { x, y } = point;
 					const d = hypot$3(x, y);
 					if (strokeRadius !== null && (alignment === "center" || alignment === (d <= r ? "inside" : "outside"))) {
@@ -14831,14 +15763,14 @@ var paper = (function() {
 				const centerX = cornerX - dx * rx;
 				const cornerY = dy * hy;
 				const centerY = cornerY - dy * ry;
-				if (x >= min$16(cornerX, centerX) && x <= max$17(cornerX, centerX) && y >= min$16(cornerY, centerY) && y <= max$17(cornerY, centerY)) return new Point(centerX, centerY);
+				if (x >= min$15(cornerX, centerX) && x <= max$16(cornerX, centerX) && y >= min$15(cornerY, centerY) && y <= max$16(cornerY, centerY)) return new Point(centerX, centerY);
 			}
 		}
 	}
 
 //#endregion
 //#region src/item/Raster.ts
-	const { ceil: ceil$3, floor: floor$3, hypot: hypot$2 } = Math;
+	const { ceil: ceil$1, floor: floor$1, hypot: hypot$2 } = Math;
 	/**
 	* The Raster item represents an image in a Paper.js project.
 	*/
@@ -14978,7 +15910,7 @@ var paper = (function() {
 			if (this._link) {
 				this._project._hosting?.embed(this);
 				this._link = null;
-				this._changed(Change.ATTRIBUTE);
+				this._changed(ChangeFlag.METADATA);
 			}
 		}
 		_assertEmbedded() {
@@ -15065,7 +15997,7 @@ var paper = (function() {
 				if (!image || this._loaded) this._size = image ? new Size(image.naturalWidth || image.width, image.naturalHeight || image.height) : new Size();
 			}
 			this._context = null;
-			this._changed(Change.GEOMETRY | Change.PIXELS);
+			this._changed(ChangeFlag.GEOMETRY | ChangeFlag.PIXELS);
 		}
 		/**
 		* The Canvas object of the raster. If the raster was created from an image,
@@ -15106,7 +16038,7 @@ var paper = (function() {
 			this._assertEmbedded();
 			const ctx = this._getContext();
 			this._image = null;
-			this._changed(Change.PIXELS);
+			this._changed(ChangeFlag.PIXELS);
 			return ctx;
 		}
 		/**
@@ -15194,7 +16126,7 @@ var paper = (function() {
 		}
 		set smoothing(smoothing) {
 			this._smoothing = typeof smoothing === "string" ? smoothing : smoothing ? "low" : "off";
-			this._changed(Change.ATTRIBUTE);
+			this._changed(ChangeFlag.COMPOSITE);
 		}
 		/**
 		* The image or canvas that holds the pixels of the raster, once they are
@@ -15377,7 +16309,7 @@ var paper = (function() {
 		_draw(ctx, param) {
 			const { element } = this;
 			if (element && element.width > 0 && element.height > 0) {
-				if (!param.dontShadow && this._style.hasShadow()) setShadow(this, ctx, param);
+				if (!param.dontShadow && this._style._getPaint().shadow) setShadow(this, ctx, param);
 				const smoothing = this._smoothing;
 				if (smoothing === "off") ctx.imageSmoothingEnabled = false;
 				else ctx.imageSmoothingQuality = smoothing;
@@ -15414,8 +16346,8 @@ var paper = (function() {
 		const bounds = item.previewBounds;
 		const scale = (resolution || item.view.resolution) / 72;
 		const { left, top, right, bottom } = bounds;
-		const topLeft = new Point(floor$3(left), floor$3(top));
-		const bottomRight = new Point(ceil$3(right), ceil$3(bottom));
+		const topLeft = new Point(floor$1(left), floor$1(top));
+		const bottomRight = new Point(ceil$1(right), ceil$1(bottom));
 		const boundsSize = new Size(bottomRight.subtract(topLeft));
 		const rasterSize = boundsSize.multiply(scale);
 		if (rasterSize.isZero()) raster.size = rasterSize;
@@ -15461,12 +16393,12 @@ var paper = (function() {
 
 //#endregion
 //#region src/item/sampling.ts
-	const { ceil: ceil$2, min: min$15 } = Math;
+	const { ceil, min: min$14 } = Math;
 	let sampleContext = null;
 	function getAverageColor(raster, bounds, path) {
 		const sampleSize = 32;
-		const width = min$15(bounds.width, sampleSize);
-		const height = min$15(bounds.height, sampleSize);
+		const width = min$14(bounds.width, sampleSize);
+		const height = min$14(bounds.height, sampleSize);
 		const ctx = sampleContext ??= getContext(new Size(sampleSize));
 		ctx.clearRect(0, 0, 33, 33);
 		ctx.save();
@@ -15477,7 +16409,7 @@ var paper = (function() {
 		const size = raster._size;
 		if (element) ctx.drawImage(element, -size.width / 2, -size.height / 2);
 		ctx.restore();
-		const pixels = ctx.getImageData(.5, .5, ceil$2(width), ceil$2(height)).data;
+		const pixels = ctx.getImageData(.5, .5, ceil(width), ceil(height)).data;
 		const channels = [
 			0,
 			0,
@@ -15508,10 +16440,20 @@ var paper = (function() {
 		static {
 			registerClasses$1({ SymbolDefinition: this });
 		}
+		_placements = /* @__PURE__ */ new Set();
 		constructor(item, props) {
 			super();
 			if (item) this._setItem(item);
 			this.set(props);
+		}
+		_changed(flags) {
+			super._changed(flags);
+			if (flags & ~ChangeFlag.METADATA) {
+				const placedFlags = flags & ~ChangeFlag.PAINT ? ChangeFlag.GEOMETRY : ChangeFlag.PAINT;
+				this._notifyUsers(() => {
+					for (const placement of this._placements) placement._changed(placedFlags);
+				});
+			}
 		}
 		_serializeDefinition(options, dictionary) {
 			return dictionary.add(this, () => {
@@ -15551,7 +16493,8 @@ var paper = (function() {
 	* A symbol item represents an instance of a symbol which has been placed in a
 	* Paper.js project. All instances share the symbol's definition. Like
 	* `<use>` elements in SVG, styles set on a symbol item reach the items of the
-	* definition where they leave them unset.
+	* definition where they leave them unset. Text styles don't: symbol items have
+	* none.
 	*/
 	var SymbolItem = class extends Item {
 		constructor(definition, point) {
@@ -15570,8 +16513,18 @@ var paper = (function() {
 			return this._definition;
 		}
 		set definition(definition) {
+			if (this._parent || this._symbol) {
+				this._definition?._placements.delete(this);
+				definition._placements.add(this);
+			}
 			this._definition = definition;
-			this._changed(Change.GEOMETRY);
+			this._changed(ChangeFlag.GEOMETRY);
+		}
+		_installEvents(install) {
+			super._installEvents(install);
+			const placements = this._definition?._placements;
+			if (install) placements?.add(this);
+			else placements?.delete(this);
 		}
 		isEmpty() {
 			return this._definition._item.isEmpty();
@@ -15776,7 +16729,7 @@ var paper = (function() {
 			return serialize(this._getProps(), options, true, dictionary);
 		}
 		_changed() {
-			this._item?._changed(Change.ATTRIBUTE);
+			this._item?._changed(ChangeFlag.COMPOSITE);
 		}
 		/**
 		* The type of the effect that the instance uses, also when it isn't
@@ -16108,30 +17061,17 @@ var paper = (function() {
 		if (children) for (let i = children.length - 1; i >= 0; i--) {
 			const child = children[i];
 			const result = applyToPaths(child, func, matrix?.appended(child._matrix));
-			if (result !== child) child.replaceWith(result);
+			if (result !== child) {
+				if (child._parent === art) child.replaceWith(result);
+				else art.insertChild(i, result);
+			}
 		}
 		return art;
 	}
 
 //#endregion
 //#region src/item/Project.ts
-	let isLoggingChanges = true;
-	/**
-	* Calls the callback without logging item or definition changes in
-	* {@link Project#takeChanges()} or marking host items as edited.
-	*
-	* @private
-	*/
-	function withoutChangeLogging(callback) {
-		const prev = isLoggingChanges;
-		isLoggingChanges = false;
-		try {
-			callback();
-		} finally {
-			isLoggingChanges = prev;
-		}
-	}
-	/**
+/**
 	* A Project object in Paper.js is what usually is referred to as the document:
 	* The top level object that holds all the items contained in the scene graph.
 	* As the term document is already taken in the browser context, it is called
@@ -16157,12 +17097,12 @@ var paper = (function() {
 		_view;
 		_selectionItems = {};
 		_selectionCount = 0;
+		_isNotifyingUsers = false;
 		_drawCount = 0;
 		_updateVersion = 0;
 		_isolations = 0;
 		_hasLargeIsolations = false;
 		_needsPieces = false;
-		_bufferVersion = 0;
 		_changeEvent = {
 			selection: false,
 			content: false
@@ -16186,10 +17126,7 @@ var paper = (function() {
 		constructor(element, options) {
 			super(options?.activate ?? true);
 			this._currentStyle = Style._create(null, null, this);
-			this._view = View.create(this, element ?? getCanvas({
-				width: 1,
-				height: 1
-			}));
+			this._view = View.create(this, element ?? new Size(1, 1), options);
 		}
 		_serialize(options, dictionary) {
 			return serialize(this._children, options, true, dictionary);
@@ -16202,23 +17139,16 @@ var paper = (function() {
 		*/
 		_changed(flags, item) {
 			if (flags & ChangeFlag.SELECTION) this._changeEvent.selection = true;
-			else if (!(flags & ChangeFlag.VIEW)) this._changeEvent.content = true;
-			if (flags & ChangeFlag.APPEARANCE) {
-				const view = this._view;
-				if (view) {
-					view._needsUpdate = true;
-					if (!item) view._updateAll ||= !(flags & ChangeFlag.VIEW);
-					else if (!(flags & ChangeFlag.CHILDREN)) view._invalidate(item);
-					if (!view._requested && view._autoUpdate) view.requestUpdate();
-				}
-			}
-			if (item && isLoggingChanges) {
+			else this._changeEvent.content = true;
+			const drawnFlags = flags & ~(ChangeFlag.METADATA | ChangeFlag.CHILDREN);
+			if (drawnFlags) this._view?._invalidate(item, drawnFlags);
+			if (item && !this._isNotifyingUsers) {
 				if (item.isInserted()) this._logChange("item", item, flags);
-				this._hosting?.changed(item);
+				this._hosting?.changed(item, flags);
 			}
 		}
 		_logChange(name, object, flags) {
-			const changes = isLoggingChanges && this._changes;
+			const changes = this._changes;
 			if (changes) {
 				const changesById = this._changesById;
 				const id = object._id;
@@ -16253,10 +17183,11 @@ var paper = (function() {
 		* Returns the changes logged since tracking was activated or since the
 		* last call, and clears the log. Each item is listed once, with the
 		* {@link ChangeFlag} values of all its changes combined. Removed items are
-		* listed with the `ChangeFlag.INSERTION` flag, and items that moved to
+		* listed with the `ChangeFlag.STRUCTURE` flag, and items that moved to
 		* another project are left out, as that one lists them. Symbol and pattern
 		* definitions whose item, tile, spacing or name changed are listed too,
-		* as `{ definition, flags }`.
+		* as `{ definition, flags }`, but not the items that use them, as their
+		* content stays the same.
 		*
 		* @return the changes as `{ item, flags }` and `{ definition, flags }`
 		*     objects, or `null` if {@link #trackChanges} is off
@@ -16435,11 +17366,8 @@ var paper = (function() {
 		*/
 		get selectedItems() {
 			const items = [];
-			for (const item of Object.values(this._selectionItems)) {
-				const selection = item._selection;
-				if (selection & ItemSelection.ITEM && item.isInserted()) items.push(item);
-				else if (!selection) this._updateSelection(item);
-			}
+			for (const item of Object.values(this._selectionItems)) if (item.selected && item.isInserted()) items.push(item);
+			else if (!item._selection) this._updateSelection(item);
 			const entries = items.map((item) => {
 				const indices = [];
 				for (let owner = item; owner; owner = owner._parent) indices.push(owner._index);
@@ -16477,7 +17405,7 @@ var paper = (function() {
 		* Deselects all selected items in the project.
 		*/
 		deselectAll() {
-			for (const item of Object.values(this._selectionItems)) item.fullySelected = false;
+			for (const item of Object.values(this._selectionItems)) item.selected = false;
 		}
 		/**
 		* {@grouptitle Hierarchy Operations}
@@ -16512,7 +17440,8 @@ var paper = (function() {
 				layer._installEvents(true);
 				const name = layer._name;
 				if (name) layer.name = name;
-				if (this._changes) layer._changed(Change.INSERTION);
+				if (this._changes) layer._changed(ChangeFlag.STRUCTURE);
+				this._view?._invalidate(layer);
 				if (isActive || !this._activeLayer) this._activeLayer = layer;
 				return layer;
 			} else return null;
@@ -16851,8 +17780,15 @@ var paper = (function() {
 		getItem(options) {
 			return getItems(this, options, null, 1)[0] ?? null;
 		}
+		exportJson(options) {
+			return exportJson(this, options);
+		}
+		/**
+		* @deprecated use {@link #exportJson()} instead
+		*/
 		exportJSON(options) {
-			return exportJSON(this, options);
+			deprecate("Project#exportJSON() is deprecated, use Project#exportJson() instead.");
+			return this.exportJson(options);
 		}
 		/**
 		* Imports (deserializes) the stored JSON data into the project.
@@ -16864,11 +17800,18 @@ var paper = (function() {
 		* @param json the JSON data to import from
 		* @return the imported item
 		*/
-		importJSON(json) {
+		importJson(json) {
 			this.activate();
 			const layer = this._activeLayer;
 			const hosting = this._hosting;
-			return importJSONInto(json, layer?.isEmpty() ? layer : null, hosting && ((key) => hosting.getDefinition(key)));
+			return importJsonInto(json, layer?.isEmpty() ? layer : null, hosting && ((key) => hosting.getDefinition(key)));
+		}
+		/**
+		* @deprecated use {@link #importJson()} instead
+		*/
+		importJSON(json) {
+			deprecate("Project#importJSON() is deprecated, use Project#importJson() instead.");
+			return this.importJson(json);
 		}
 		/**
 		* Exports the project with all its layers and child items as an SVG DOM,
@@ -16901,35 +17844,46 @@ var paper = (function() {
 		* @option [options.reduceAttributes=true] {Boolean} whether to only include
 		*     style attributes in the SVG output that differ from their parents,
 		*     or to always include them (much faster but leading to redundancies).
+		* @option [options.groupStyles=true] {Boolean} whether to include merged
+		*     child style attributes on group elements; when `false`, styles are
+		*     written on leaf items only (as used by the live SVG renderer).
 		* @option [options.processNode] {Function} the function to process the
-		*     SVG node made for each exported item, receiving an object with the
-		*     `item` and its `node`: It can change the node, e.g. to add attributes
-		*     that Paper.js doesn't export, or return a node to replace it with. It
-		*     is called before the item's name, style, visibility and data are set
-		*     on the node, which replace attributes of the same names.
+		*     SVG node description `{ tag, attributes, children }` made for each
+		*     exported item, receiving an object with the `item` and its `node`: It
+		*     can change the node, e.g. to add attributes that Paper.js doesn't
+		*     export, or return a node to replace it with. It is called before the
+		*     item's name, style, visibility and data are set on the node, which
+		*     replace attributes of the same names.
 		*
 		* @param [options] the export options
 		* @return the project converted to an SVG node or a `String`, depending
 		*     on `options.asString`
 		*
 		* @example
-		* // Export layers as Inkscape layers. Setting the attributes with their
-		* // namespace has the exported SVG declare it:
+		* // Export layers as Inkscape layers:
 		* var ns = 'http://www.inkscape.org/namespaces/inkscape';
-		* var svg = project.exportSVG({
+		* var svg = project.exportSvg({
 		*     asString: true,
 		*     processNode: function(arg) {
 		*         var item = arg.item;
 		*         if (item instanceof Layer) {
-		*             arg.node.setAttributeNS(ns, 'inkscape:groupmode', 'layer');
+		*             arg.node.attributes['xmlns:inkscape'] = ns;
+		*             arg.node.attributes['inkscape:groupmode'] = 'layer';
 		*             if (item.name)
-		*                 arg.node.setAttributeNS(ns, 'inkscape:label', item.name);
+		*                 arg.node.attributes['inkscape:label'] = item.name;
 		*         }
 		*     }
 		* });
 		*/
+		exportSvg(options) {
+			return getFeature("svg").exportProjectSvg(this, options);
+		}
+		/**
+		* @deprecated use {@link #exportSvg()} instead
+		*/
 		exportSVG(options) {
-			return getFeature("svg").exportProjectSVG(this, options);
+			deprecate("Project#exportSVG() is deprecated, use Project#exportSvg() instead.");
+			return this.exportSvg(options);
 		}
 		/**
 		* Converts the provided SVG content into Paper.js items and adds them to
@@ -16948,7 +17902,7 @@ var paper = (function() {
 		* them. Layers inside other groups come back as {@link Layer} items inside
 		* the imported group.
 		*
-		* To load SVG from a URL or a file, see {@link #loadSVG(source)}.
+		* To load SVG from a URL or a file, see {@link #loadSvg(source)}.
 		*
 		* @option [options.expandShapes=false] {Boolean} whether imported shape
 		*     items should be expanded to path items
@@ -16957,12 +17911,12 @@ var paper = (function() {
 		*     images with CORS
 		* @option [options.fetchImages=true] {Boolean} whether `<image>` elements
 		*     that link to files or URLs are imported, loading their images, and
-		*     whether items stored by `exportSVG()` are restored rather than
+		*     whether items stored by `exportSvg()` are restored rather than
 		*     imported as drawn: Turn it off for untrusted SVG on servers, which
 		*     could otherwise read local files and make requests. Images inlined as
 		*     `data:` URLs are always imported
 		* @option [options.insert=true] {Boolean} whether the imported items should
-		*     be added to the project that `importSVG()` is called on
+		*     be added to the project that `importSvg()` is called on
 		* @option [options.applyMatrix={@link PaperScope#settings}.applyMatrix]
 		*     {Boolean} whether the imported items should have their transformation
 		*     matrices applied to their contents or not
@@ -16983,28 +17937,35 @@ var paper = (function() {
 		* @example
 		* // Keep the SVG `class` attribute of items in their data, and export it
 		* // again:
-		* var item = project.importSVG(svg, {
+		* var item = project.importSvg(svg, {
 		*     processItem: function(arg) {
 		*         var className = arg.node.getAttribute('class');
 		*         if (className)
 		*             arg.item.data.className = className;
 		*     }
 		* });
-		* var exported = project.exportSVG({
+		* var exported = project.exportSvg({
 		*     processNode: function(arg) {
 		*         var className = arg.item.data.className;
 		*         if (className)
-		*             arg.node.setAttribute('class', className);
+		*             arg.node.attributes['class'] = className;
 		*     }
 		* });
 		*/
-		importSVG(svg, options) {
+		importSvg(svg, options) {
 			this.activate();
-			return getFeature("svg").importSVG(svg, options, this);
+			return getFeature("svg").importSvg(svg, options, this);
+		}
+		/**
+		* @deprecated use {@link #importSvg()} instead
+		*/
+		importSVG(svg, options) {
+			deprecate("Project#importSVG() is deprecated, use Project#importSvg() instead.");
+			return this.importSvg(svg, options);
 		}
 		/**
 		* Loads SVG from a URL or a file, and imports it as
-		* {@link #importSVG(svg)} does, with the same options.
+		* {@link #importSvg(svg)} does, with the same options.
 		*
 		* URLs are fetched as they are, so validate URLs that come from untrusted
 		* sources first, especially on servers, where they could reach internal
@@ -17012,15 +17973,15 @@ var paper = (function() {
 		*
 		* @param source the URL of the SVG file to fetch, or a `File` to read,
 		*     e.g. from a file input
-		* @param [options] the import options, see {@link #importSVG(svg)}
+		* @param [options] the import options, see {@link #importSvg(svg)}
 		* @return a promise of the imported item, or its layers
 		*
 		* @example
-		* var item = await project.loadSVG('drawing.svg');
+		* var item = await project.loadSvg('drawing.svg');
 		*/
-		loadSVG(source, options) {
+		loadSvg(source, options) {
 			this.activate();
-			return getFeature("svg").loadSVG(source, options, this);
+			return getFeature("svg").loadSvg(source, options, this);
 		}
 		_removeOn(type) {
 			const sets = this._removeSets;
@@ -17091,7 +18052,7 @@ var paper = (function() {
 				ctx.lineWidth = 1;
 				const items = this._selectionItems;
 				const size = this._scope.settings.handleSize;
-				for (const key in items) drawSelection(items[key], ctx, matrix, size, items, state.version);
+				for (const key in items) drawSelection(items[key], ctx, matrix, size);
 				ctx.restore();
 			}
 		}
@@ -17176,7 +18137,7 @@ var paper = (function() {
 
 //#endregion
 //#region src/item/hitTest.ts
-	const { abs: abs$15, hypot: hypot$1, max: max$16 } = Math;
+	const { abs: abs$14, hypot: hypot$1, max: max$15 } = Math;
 	const hitTestBoundsOptions = {
 		internal: true,
 		stroke: true,
@@ -17223,7 +18184,7 @@ var paper = (function() {
 		}
 		const hasViewMatrix = !!options._viewMatrix;
 		const viewMatrix = parentViewMatrix ? isIdentity ? parentViewMatrix : parentViewMatrix.appended(matrix) : hasViewMatrix ? pointMatrix.prepended(options._viewMatrix) : pointMatrix;
-		const tolerance = max$16(options.tolerance, EPSILON);
+		const tolerance = max$15(options.tolerance, EPSILON);
 		const vv = viewMatrix._values;
 		let ga = vv[0];
 		let gb = vv[1];
@@ -17240,9 +18201,9 @@ var paper = (function() {
 			gc = iv[0] * c + iv[2] * d;
 			gd = iv[1] * c + iv[3] * d;
 		}
-		const det = abs$15(ga * gd - gb * gc);
-		const padX = max$16(det ? tolerance * hypot$1(gd, gc) / det : tolerance, EPSILON);
-		const padY = max$16(det ? tolerance * hypot$1(gb, ga) / det : tolerance, EPSILON);
+		const det = abs$14(ga * gd - gb * gc);
+		const padX = max$15(det ? tolerance * hypot$1(gd, gc) / det : tolerance, EPSILON);
+		const padY = max$15(det ? tolerance * hypot$1(gb, ga) / det : tolerance, EPSILON);
 		options._tolerancePadding = new Size(padX, padY);
 		if ((item._shell || !item._children) && !(options.position && item._pivot)) {
 			const rect = getItemBounds(item, null, hitTestBoundsOptions);
@@ -17305,7 +18266,7 @@ var paper = (function() {
 
 //#endregion
 //#region src/item/draw.ts
-	const { PI: PI$3, abs: abs$14, hypot, max: max$15, min: min$14 } = Math;
+	const { PI: PI$3, abs: abs$13, hypot, max: max$14, min: min$13 } = Math;
 	const zeroPoint = new Point();
 	const pathCoords = [];
 	const positionDeltas = [
@@ -17333,7 +18294,7 @@ var paper = (function() {
 		hasTakenLarge = false;
 	}
 	function getPageSize({ width, height }) {
-		return new Size(min$14(width + 1, maxPageSize), min$14(height + 1, maxPageSize));
+		return new Size(min$13(width + 1, maxPageSize), min$13(height + 1, maxPageSize));
 	}
 	function* drawIsolatedItems(items, ctx, param, shelves = sharedShelves) {
 		const isolation = param.isolation = {
@@ -17386,12 +18347,12 @@ var paper = (function() {
 		for (const shelf of shelves.splice(0)) shelf?.pages.forEach(releaseCanvas);
 	}
 	function canDrawInSteps(item) {
-		return item instanceof Group && item._opacity === 1 && item._blendMode === "normal" && !item.isolated && !item._buffered && !item.responds("draw") && !item.getEffectOutput() && !item._style._getOwn("shadowColor");
+		return item instanceof Group && item._opacity === 1 && item._blendMode === "normal" && !item.isolated && !item._buffered && !item.responds("draw") && !item.getEffectOutput() && !item._style._getPaint().shadow;
 	}
 	function getViewBounds(item, matrix, viewMatrix, parentMatrix) {
 		const outer = viewMatrix?.appended(parentMatrix) ?? parentMatrix;
 		const [a, b, c, d] = outer._values;
-		return b === 0 && c === 0 && abs$14(a) === abs$14(d) ? outer._transformBounds(item.getPreviewBounds()) : item.getPreviewBounds(matrix);
+		return b === 0 && c === 0 && abs$13(a) === abs$13(d) ? outer._transformBounds(item.getPreviewBounds()) : item.getPreviewBounds(matrix);
 	}
 	function takeArea(shelf, { width, height }) {
 		const { pages, size } = shelf;
@@ -17410,14 +18371,14 @@ var paper = (function() {
 		}
 		const origin = new Point(shelf.x, shelf.y);
 		shelf.x += width;
-		shelf.height = max$15(shelf.height, height);
+		shelf.height = max$14(shelf.height, height);
 		return origin;
 	}
 	function getDrawnBounds(item, parentMatrix, padding) {
 		let bounds = item.getPreviewBounds();
-		const isSelected = padding && (item._selection || item._children && item._project._selectionCount > 0);
+		const isSelected = padding && (item._selection || item._project._selectionCount > 0 && (item._children || hasSelectedAncestor(item)));
 		if (isSelected) {
-			bounds = bounds.unite(item.getBounds({ handle: true }));
+			bounds = bounds.unite(item instanceof Group && (item._selection & ItemSelection.ITEM || hasSelectedAncestor(item)) ? getUnclippedHandleBounds(item) : item.getBounds({ handle: true }));
 			if (item._selection & ItemSelection.POSITION) bounds = bounds.include(item.position);
 		}
 		if (!parentMatrix.isIdentity()) bounds = parentMatrix._transformBounds(bounds, bounds);
@@ -17429,40 +18390,26 @@ var paper = (function() {
 	}
 	function setStyles(item, ctx, param, strokeMatrix, style = item._style) {
 		const matrix = item._matrix;
-		const fillColor = style._getOwn("fillColor");
-		const strokeColor = style._getOwn("strokeColor");
-		if (fillColor && fillColor.alpha > 0) ctx.fillStyle = fillColor._toCanvasStyle(ctx, matrix, strokeMatrix);
-		if (strokeColor && strokeColor.alpha > 0) {
-			const strokeWidth = style._getOwn("strokeWidth");
-			if (strokeWidth > 0) setStrokeStyle(ctx, style, matrix, strokeColor, strokeWidth, strokeMatrix);
-		}
-		if (!param.dontShadow && item._style.hasShadow()) setShadow(item, ctx, param);
+		const { fill, stroke } = style._getPaint();
+		if (fill) ctx.fillStyle = fill._toCanvasStyle(ctx, matrix, strokeMatrix);
+		if (stroke) setStrokeStyle(ctx, stroke, stroke.width, matrix, strokeMatrix);
+		if (!param.dontShadow && item._style._getPaint().shadow) setShadow(item, ctx, param);
 	}
-	function setStrokeStyle(ctx, style, matrix, strokeColor, strokeWidth, strokeMatrix) {
-		ctx.strokeStyle = strokeColor._toCanvasStyle(ctx, matrix, strokeMatrix);
-		ctx.lineWidth = strokeWidth;
-		const strokeJoin = style._getOwn("strokeJoin");
-		const strokeCap = style._getOwn("strokeCap");
-		const miterLimit = style._getOwn("miterLimit");
-		if (strokeJoin) ctx.lineJoin = strokeJoin;
-		if (strokeCap) ctx.lineCap = strokeCap;
-		if (miterLimit) ctx.miterLimit = miterLimit;
-		if (style._values.dashArray !== void 0 || isInheritingStyle()) {
-			const { dashArray } = style;
-			if (dashArray?.length) {
-				ctx.setLineDash(dashArray);
-				ctx.lineDashOffset = style.dashOffset;
-			}
+	function setStrokeStyle(ctx, stroke, width, matrix, strokeMatrix) {
+		ctx.strokeStyle = stroke.color._toCanvasStyle(ctx, matrix, strokeMatrix);
+		ctx.lineWidth = width;
+		ctx.lineJoin = stroke.join;
+		ctx.lineCap = stroke.cap;
+		ctx.miterLimit = stroke.miterLimit;
+		if (stroke.dashArray) {
+			ctx.setLineDash(stroke.dashArray);
+			ctx.lineDashOffset = stroke.dashOffset;
 		}
 	}
 	function drawOutlined(item, ctx, param, strokeMatrix) {
-		const style = item._style;
-		const fillColor = style._getOwn("fillColor");
-		const strokeColor = style._getOwn("strokeColor");
-		const hasFill = !!fillColor && fillColor.alpha > 0;
-		const strokeWidth = strokeColor && strokeColor.alpha > 0 ? style._getOwn("strokeWidth") : 0;
-		const hasStroke = strokeWidth > 0;
-		if (hasFill || hasStroke) {
+		const paint = item._style._getPaint();
+		const { fill, stroke } = paint;
+		if (fill || stroke) {
 			const Path2D = !strokeMatrix && (getWindow()?.Path2D ?? globalThis.Path2D);
 			let outline = Path2D ? item._outline : void 0;
 			if (Path2D) {
@@ -17476,19 +18423,19 @@ var paper = (function() {
 				item._drawGeometry(ctx, strokeMatrix ?? null);
 			}
 			const matrix = item._matrix;
-			const isStrokeFirst = hasStroke && style._getOwn("paintOrder") === "stroke";
-			const alignment = hasStroke ? getStrokeAlignment(item) : "center";
-			const hasShadow = !param.dontShadow && style.hasShadow();
-			if (hasFill) ctx.fillStyle = fillColor._toCanvasStyle(ctx, matrix, strokeMatrix);
-			if (hasStroke) setStrokeStyle(ctx, style, matrix, strokeColor, alignment === "center" ? strokeWidth : strokeWidth * 2, strokeMatrix);
+			const isStrokeFirst = !!stroke && paint.paintOrder === "stroke";
+			const alignment = stroke ? getStrokeAlignment(item) : "center";
+			const hasShadow = !param.dontShadow && !!paint.shadow;
+			if (fill) ctx.fillStyle = fill._toCanvasStyle(ctx, matrix, strokeMatrix);
+			if (stroke) setStrokeStyle(ctx, stroke, alignment === "center" ? stroke.width : stroke.width * 2, matrix, strokeMatrix);
 			if (hasShadow) setShadow(item, ctx, param);
 			const outlineArg = outline || void 0;
 			if (isStrokeFirst) {
-				strokeItem(item, ctx, strokeMatrix, alignment, hasFill && !outlineArg, outlineArg);
+				strokeItem(item, ctx, strokeMatrix, alignment, !!fill && !outlineArg, outlineArg);
 				if (hasShadow) ctx.shadowColor = "rgba(0,0,0,0)";
 			}
-			if (hasFill) {
-				const ellipse = fillColor._getEllipseMatrix(matrix, strokeMatrix);
+			if (fill) {
+				const ellipse = fill._getEllipseMatrix(matrix, strokeMatrix);
 				if (ellipse) {
 					if (outlineArg) {
 						ctx.beginPath();
@@ -17496,25 +18443,24 @@ var paper = (function() {
 					}
 					ctx.save();
 					ellipse.applyToContext(ctx);
-					ctx.fillStyle = fillColor._toCanvasStyle(ctx, matrix, strokeMatrix, ellipse);
+					ctx.fillStyle = fill._toCanvasStyle(ctx, matrix, strokeMatrix, ellipse);
 				}
-				const fillRule = style._getOwn("fillRule");
+				const { fillRule } = paint;
 				if (outlineArg && !ellipse) ctx.fill(outlineArg, fillRule);
 				else ctx.fill(fillRule);
 				if (ellipse) ctx.restore();
 				if (hasShadow) ctx.shadowColor = "rgba(0,0,0,0)";
 			}
-			if (hasStroke && !isStrokeFirst) strokeItem(item, ctx, strokeMatrix, alignment, false, outlineArg);
+			if (stroke && !isStrokeFirst) strokeItem(item, ctx, strokeMatrix, alignment, false, outlineArg);
 		}
 	}
 	function strokeItem(item, ctx, strokeMatrix, alignment, isFillAfter, outline) {
-		const style = item._style;
+		const { fillRule, stroke } = item._style._getPaint();
 		const matrix = strokeMatrix ?? null;
 		const isAligned = alignment !== "center";
 		if (isAligned) {
 			ctx.save();
 			if (alignment === "inside") {
-				const fillRule = style._getOwn("fillRule");
 				if (outline) ctx.clip(outline, fillRule);
 				else ctx.clip(fillRule);
 			} else {
@@ -17530,7 +18476,14 @@ var paper = (function() {
 			}
 		}
 		let dashes = null;
-		if ((style._values.dashArray !== void 0 || isInheritingStyle()) && style._getOwn("dashAlignment") === "corners" && style._getOwn("dashArray").length) dashes = matrix ? getAlignedDashes(item, matrix) : item._alignedDashes ??= getAlignedDashes(item, null);
+		if (stroke?.dashArray && stroke.dashAlignment === "corners") {
+			if (matrix) dashes = getAlignedDashes(item, matrix);
+			else {
+				const key = getInheritedKey(["dashArray"]);
+				const results = item._alignedDashes ??= /* @__PURE__ */ new Map();
+				dashes = results.get(key) ?? keepInherited(results, key, getAlignedDashes(item, null));
+			}
+		}
 		if (dashes) {
 			for (const { path, pattern } of dashes) {
 				ctx.beginPath();
@@ -17579,12 +18532,12 @@ var paper = (function() {
 		if (path.closed) ctx.closePath();
 	}
 	function setShadow(item, ctx, param, viewMatrix = getViewMatrix(param)) {
-		const style = item._style;
+		const { color, blur, offset } = item._style._getPaint().shadow;
 		const pixelRatio = param.pixelRatio || 1;
 		const [a, b, c, d] = viewMatrix._values;
-		const { x, y } = item.shadowOffset;
-		ctx.shadowColor = style.shadowColor._toCanvasStyle(ctx);
-		ctx.shadowBlur = abs$14(style.shadowBlur) * pixelRatio * hypot(a, b);
+		const { x, y } = offset;
+		ctx.shadowColor = color._toCanvasStyle(ctx);
+		ctx.shadowBlur = abs$13(blur) * pixelRatio * hypot(a, b);
 		ctx.shadowOffsetX = (a * x + c * y) * pixelRatio;
 		ctx.shadowOffsetY = (b * x + d * y) * pixelRatio;
 	}
@@ -17617,8 +18570,7 @@ var paper = (function() {
 	}
 	function drawItem(item, ctx, param, parentStrokeMatrix) {
 		const { state } = param;
-		item._updateVersion = state.version;
-		if (!item._visible || item._opacity === 0 || param.isCollecting && item._opacity === 1 && item._blendMode === "normal" && !(item instanceof Group) && !item._style._getOwn("shadowColor")) return;
+		if (!item._visible || item._opacity === 0 || param.isCollecting && item._opacity === 1 && item._blendMode === "normal" && !(item instanceof Group) && !item._style._getPaint().shadow) return;
 		const { matrices } = param;
 		const matrix = item._matrix;
 		const parentMatrix = matrices.at(-1);
@@ -17628,7 +18580,7 @@ var paper = (function() {
 			const isMoved = param.isMoved || !bounds;
 			if (isMoved || item._children) bounds = item._drawnBounds = getDrawnBounds(item, parentMatrix, param.padding);
 			if (!intersectsAny(bounds, areas)) {
-				item._updateVersion = -state.version;
+				item._skippedVersion = state.version;
 				if (isMoved && item._children) item._drawnBounds = null;
 				return;
 			}
@@ -17646,9 +18598,9 @@ var paper = (function() {
 		const opacity = clamp(item._opacity, 0, 1);
 		const isNormalBlend = blendMode === "normal";
 		const isNativeBlend = !isNormalBlend && nativeBlendModes[blendMode];
-		const style = item._style;
-		const hasShadow = (isNormalBlend || isNativeBlend) && (style._values.shadowColor != null || isInheritingStyle()) && !!style._getOwn("shadowColor") && style.hasShadow() && style.hasFill() && style.hasStroke();
-		const needsStrokeMatrix = !parentStrokeMatrix && item._canScaleStroke && (style._values.strokeScaling !== void 0 || isInheritingStyle()) && !style._getOwn("strokeScaling");
+		const paint = item._style._getPaint();
+		const hasShadow = (isNormalBlend || isNativeBlend) && !!paint.shadow && item.hasFill() && item.hasStroke();
+		const needsStrokeMatrix = !parentStrokeMatrix && item._canScaleStroke && !!paint.stroke && !paint.stroke.scaling;
 		const hasEffects = item._hasEffects();
 		let viewMatrix = needsStrokeMatrix || hasEffects ? getViewMatrix(param) : void 0;
 		const strokeMatrix = parentStrokeMatrix ? parentStrokeMatrix.appended(matrix) : needsStrokeMatrix ? viewMatrix : null;
@@ -17668,7 +18620,7 @@ var paper = (function() {
 				matrix: parentMatrix,
 				strokeMatrix: parentStrokeMatrix
 			});
-			isolation.depth = max$15(outer, depth);
+			isolation.depth = max$14(outer, depth);
 			return;
 		}
 		const isTarget = target?.item === item;
@@ -17688,20 +18640,19 @@ var paper = (function() {
 			({ctx, offset: itemOffset, size: itemSize} = area);
 		} else if (!isDirect) {
 			state.isolations++;
-			buffer = item._buffered && param.view && !param.clipItem ? item._buffer ??= {} : null;
-			const version = item._project._bufferVersion;
+			buffer = item._buffered && param.view && !param.clipItem && !isInheritingStyle() ? item._buffer ??= {} : null;
 			viewMatrix = getViewMatrix(param);
-			isFresh = !!buffer && viewMatrix.equals(buffer.matrix) && buffer.version === version;
+			isFresh = !!buffer && buffer.version === param.bufferVersion && viewMatrix.equals(buffer.matrix);
 			let bounds = isFresh ? buffer.bounds : getViewBounds(item, viewMatrix, param.viewMatrix, parentMatrix);
 			if (buffer) {
 				buffer.matrix = viewMatrix;
-				buffer.version = version;
+				buffer.version = param.bufferVersion;
 				buffer.bounds = bounds;
 			}
 			const { canvas } = ctx;
 			const { offset } = param;
 			bounds = bounds.intersect(offset?.x ?? 0, offset?.y ?? 0, canvas.width / pixelRatio, canvas.height / pixelRatio);
-			if (max$15(bounds.width, bounds.height) * pixelRatio > 2048) state.needsPieces = true;
+			if (max$14(bounds.width, bounds.height) * pixelRatio > 2048) state.needsPieces = true;
 			if (param.clip && !hasShadow && !buffer) bounds = bounds.intersect(param.clip.expand(4));
 			if (bounds.width <= 0 || bounds.height <= 0) {
 				matrices.pop();
@@ -17776,7 +18727,7 @@ var paper = (function() {
 			view: param.view ?? null
 		}) : null;
 		const output = !isFresh ? item._getEffectOutput(effectMatrix) : null;
-		const savesContext = !(isDirect && isIdentity && isNormalBlend && opacity === 1 && !strokeMatrix && !hasDraw && !output && item._getPathValues && !((style._values.shadowColor != null || isInheritingStyle()) && style.hasShadow()) && !((style._values.dashArray !== void 0 || isInheritingStyle()) && style._getOwn("dashArray")?.length));
+		const savesContext = !(isDirect && isIdentity && isNormalBlend && opacity === 1 && !strokeMatrix && !hasDraw && !output && item._getPathValues && !paint.shadow && !paint.stroke?.dashArray);
 		if (savesContext) ctx.save();
 		const hasStrokeTransform = !!(strokeMatrix && !output);
 		const shouldTransform = !hasStrokeTransform || clip || event;
@@ -17823,20 +18774,14 @@ var paper = (function() {
 			param.offset = prevOffset;
 		}
 	}
-	function isItemUpdated(item, updateVersion) {
-		const parent = item._parent;
-		if (parent instanceof CompoundPath) return isItemUpdated(parent, updateVersion);
-		const version = item._updateVersion;
-		let updated = version === updateVersion;
-		if (!updated && version !== -updateVersion && parent?._visible && isItemUpdated(parent, updateVersion)) {
-			item._updateVersion = updateVersion;
-			updated = true;
-		}
-		return updated;
+	function isItemShown(item) {
+		const version = item._project._updateVersion;
+		for (let owner = item; owner; owner = owner._parent) if (!owner._visible || owner._skippedVersion === version) return false;
+		return item.isInserted();
 	}
-	function emitDrawSelection(item, ctx, matrix, size, updateVersion) {
-		if (item._selection && isItemUpdated(item, updateVersion) && item.isInserted()) {
-			const color = getSelectedColor(item._style) || item.layer && getSelectedColor(item.layer._style);
+	function emitDrawSelection(item, ctx, matrix, size) {
+		if (item._selection && isItemShown(item)) {
+			const color = getSelectedColor(item.style) || item.layer && getSelectedColor(item.layer._style);
 			ctx.strokeStyle = ctx.fillStyle = color ? color._toCanvasStyle(ctx) : "#009dec";
 			const event = item.responds("drawselection") ? new DrawEvent({
 				item,
@@ -17855,16 +18800,16 @@ var paper = (function() {
 		}
 		return false;
 	}
-	function drawSelection(item, ctx, matrix, size, selectionItems, updateVersion) {
-		const mx = item._selection && isItemUpdated(item, updateVersion) ? matrix.appended(item._getGlobalMatrix()) : null;
-		if (mx && emitDrawSelection(item, ctx, mx, size, updateVersion)) {
+	function drawSelection(item, ctx, matrix, size) {
+		const mx = matrix.appended(item._getGlobalMatrix());
+		if (emitDrawSelection(item, ctx, mx, size)) {
 			const selection = item._selection;
-			const itemSelected = selection & ItemSelection.ITEM;
+			const itemSelected = item.selected;
 			const boundsSelected = selection & ItemSelection.BOUNDS || itemSelected && item._selectBounds;
 			const strokeBoundsSelected = selection & ItemSelection.STROKE_BOUNDS;
 			const positionSelected = selection & ItemSelection.POSITION;
 			const half = size / 2;
-			if (itemSelected) item._drawSelected?.(ctx, mx, selectionItems);
+			if (itemSelected) item._drawSelected?.(ctx, mx, size);
 			if (positionSelected) {
 				const { position } = item;
 				const { x, y } = matrix._transformPoint(item._parent?.localToGlobal(position) ?? position);
@@ -17884,6 +18829,34 @@ var paper = (function() {
 			}), mx, size);
 		}
 	}
+	function drawItemSelected(item, ctx, matrix, size) {
+		const color = getSelectedColor(item.style);
+		let prevStyle;
+		if (color) {
+			prevStyle = ctx.strokeStyle;
+			ctx.strokeStyle = ctx.fillStyle = color._toCanvasStyle(ctx);
+		}
+		if (item._drawSelected) item._drawSelected(ctx, matrix, size);
+		else if (item._selectBounds && !(item._selection & ItemSelection.BOUNDS)) drawSelectedBounds(ctx, item.internalBounds, matrix, size);
+		if (prevStyle !== void 0) ctx.strokeStyle = ctx.fillStyle = prevStyle;
+	}
+	function hasSelectedAncestor(item) {
+		for (let parent = item._parent; parent; parent = parent._parent) if (parent._selection & ItemSelection.ITEM) return true;
+		return false;
+	}
+	function getUnclippedHandleBounds(item) {
+		if (item instanceof Group) {
+			let bounds = null;
+			const matrix = item._matrix;
+			for (const child of item._children) if (child._visible && !child.isEmpty(true)) {
+				const childBounds = getUnclippedHandleBounds(child);
+				const rect = matrix.isIdentity() ? childBounds : matrix._transformBounds(childBounds);
+				bounds = bounds ? bounds.unite(rect) : rect;
+			}
+			return bounds ?? new Rectangle();
+		}
+		return item.getBounds({ handle: true });
+	}
 	function drawSelectedBounds(ctx, bounds, matrix, size) {
 		const half = size / 2;
 		ctx.beginPath();
@@ -17902,7 +18875,7 @@ var paper = (function() {
 
 //#endregion
 //#region src/item/bounds.ts
-	const { abs: abs$13, min: min$13, max: max$14 } = Math;
+	const { abs: abs$12, min: min$12, max: max$13 } = Math;
 	function getItemBounds(item, matrix, options) {
 		const hasMatrix = options || matrix instanceof Matrix;
 		const rawOptions = hasMatrix ? options : matrix;
@@ -17929,7 +18902,7 @@ var paper = (function() {
 		const { cacheItem } = options;
 		const _matrix = internal ? null : item._matrix._orNullIfIdentity();
 		const transform = matrix ? matrix._orNullIfIdentity() : _matrix;
-		const cacheKey = cacheItem && !isInheritingStyle() && (transform ? transform.equals(_matrix) : !_matrix) && getBoundsCacheKey(options, internal);
+		const cacheKey = cacheItem && !isInheritingStyle(ChangeFlag.STROKE) && (transform ? transform.equals(_matrix) : !_matrix) && getBoundsCacheKey(options, internal);
 		const isIntermediate = cacheKey && cacheItem !== item && (item._children || item._definition);
 		let bounds = item._bounds;
 		if (cacheItem !== item) updateBoundsCache(item._parent || item._symbol, cacheItem);
@@ -17946,8 +18919,8 @@ var paper = (function() {
 		let { rect, nonscaling = false } = result instanceof Rectangle ? { rect: result } : result;
 		if (options.shadow) rect = uniteShadow(item, rect, transform);
 		if (!(item instanceof Group)) {
-			const { style } = item;
-			nonscaling ||= style.hasStroke() && !style.strokeScaling;
+			const { stroke } = item.style._getPaint();
+			nonscaling ||= !!stroke && !stroke.scaling;
 		}
 		if (cacheKey && !(options.stroke && nonscaling)) {
 			if (!bounds) item._bounds = bounds = {};
@@ -17999,8 +18972,8 @@ var paper = (function() {
 		const { center } = bounds;
 		const signX = rect.width < 0 ? -1 : 1;
 		const signY = rect.height < 0 ? -1 : 1;
-		const width = abs$13(rect.width);
-		const height = abs$13(rect.height);
+		const width = abs$12(rect.width);
+		const height = abs$12(rect.height);
 		const canScaleX = !!bounds.width;
 		const canScaleY = !!bounds.height;
 		const minScale = EPSILON;
@@ -18022,9 +18995,9 @@ var paper = (function() {
 			const { size } = getStrokeBounds(sx, sy);
 			const fx = canScaleX ? size.width - width : 0;
 			const fy = canScaleY ? size.height - height : 0;
-			if (abs$13(fx) < epsilon && abs$13(fy) < epsilon) break;
-			const hx = max$14(sx, 1) * derivativeStep;
-			const hy = max$14(sy, 1) * derivativeStep;
+			if (abs$12(fx) < epsilon && abs$12(fy) < epsilon) break;
+			const hx = max$13(sx, 1) * derivativeStep;
+			const hy = max$13(sy, 1) * derivativeStep;
 			const sizeX = getStrokeBounds(sx + hx, sy).size;
 			const sizeY = getStrokeBounds(sx, sy + hy).size;
 			const a = canScaleX ? (sizeX.width - size.width) / hx : 1;
@@ -18033,8 +19006,8 @@ var paper = (function() {
 			const d = canScaleY ? (sizeY.height - size.height) / hy : 1;
 			const det = a * d - b * c;
 			if (!det) break;
-			const nx = max$14(sx - (fx * d - fy * b) / det, minScale);
-			const ny = max$14(sy - (fy * a - fx * c) / det, minScale);
+			const nx = max$13(sx - (fx * d - fy * b) / det, minScale);
+			const ny = max$13(sy - (fy * a - fx * c) / det, minScale);
 			if (nx === sx && ny === sy) break;
 			sx = nx;
 			sy = ny;
@@ -18091,10 +19064,10 @@ var paper = (function() {
 		for (const item of items) if (item._visible && !item.isEmpty(true)) {
 			const bounds = item._getCachedBounds(getMatrix(item), options, true);
 			const { rect } = bounds;
-			x1 = min$13(rect.x, x1);
-			y1 = min$13(rect.y, y1);
-			x2 = max$14(rect.x + rect.width, x2);
-			y2 = max$14(rect.y + rect.height, y2);
+			x1 = min$12(rect.x, x1);
+			y1 = min$12(rect.y, y1);
+			x2 = max$13(rect.x + rect.width, x2);
+			y2 = max$13(rect.y + rect.height, y2);
 			if (bounds.nonscaling) nonscaling = true;
 		}
 		return {
@@ -18103,29 +19076,30 @@ var paper = (function() {
 		};
 	}
 	function uniteShadow(item, rect, matrix) {
-		const style = item._style;
-		if (item._castsShadow && style._getOwn("shadowColor") && !item.isEmpty()) {
+		const { shadow } = item._style._getPaint();
+		if (item._castsShadow && shadow && !item.isEmpty()) {
 			const mx = matrix?._shiftless() ?? new Matrix();
-			const offset = mx.transform(style._getOwn("shadowOffset"));
-			const blur = mx.transform(new Point(style._getOwn("shadowBlur"), 0));
+			const offset = mx.transform(shadow.offset);
+			const blur = mx.transform(new Point(shadow.blur, 0));
 			return rect.unite(new Rectangle(rect.point.add(offset), rect.size).expand(blur.length * 3));
 		} else return rect;
 	}
 
 //#endregion
 //#region src/item/transform.ts
-	const { abs: abs$12 } = Math;
+	const { abs: abs$11 } = Math;
 	function transformItem(item, matrix, options) {
 		const { _matrix } = item;
 		const { recursively, setApplyMatrix, isDirect, strokes } = options ?? {};
-		const isKept = !isDirect && !_matrix.isIdentity();
+		const hasMatrix = !_matrix.isIdentity();
+		const isKept = !isDirect && hasMatrix;
 		const transformMatrix = matrix && !matrix.isIdentity();
-		let applyMatrix = setApplyMatrix && item._canApplyMatrix || item._applyMatrix && (transformMatrix || !_matrix.isIdentity() || recursively && item._children);
+		let applyMatrix = setApplyMatrix && item._canApplyMatrix || item._applyMatrix && (transformMatrix || hasMatrix || recursively && item._children);
 		if (!transformMatrix && !applyMatrix) return item;
 		if (transformMatrix) {
 			if (!matrix.isInvertible() && _matrix.isInvertible()) _matrix._backup = _matrix.values;
 			prependMatrix(_matrix._values, matrix._values);
-			item._style._transformColors(matrix, options);
+			item._transformColors(matrix, options);
 		}
 		if (applyMatrix && (applyMatrix = item._transformContent(_matrix, isKept && !strokes ? {
 			...options,
@@ -18139,12 +19113,13 @@ var paper = (function() {
 		const bounds = item._bounds;
 		const boundsCache = item._boundsCache;
 		const position = item._position;
-		if (transformMatrix || applyMatrix) item._changed(Change.MATRIX);
+		if (applyMatrix) item._changed(hasMatrix ? ChangeFlag.GEOMETRY | ChangeFlag.TRANSFORM : ChangeFlag.GEOMETRY);
+		else if (transformMatrix) item._changed(ChangeFlag.TRANSFORM);
 		const values = transformMatrix && bounds && matrix._values;
 		const isUpright = values && values[1] === 0 && values[2] === 0;
 		if (values && (isUpright || values[0] === 0 && values[3] === 0)) {
 			const [a, b, c, d, tx, ty] = values;
-			const isScaling = isUpright ? abs$12(a) !== 1 || abs$12(d) !== 1 : abs$12(b) !== 1 || abs$12(c) !== 1;
+			const isScaling = isUpright ? abs$11(a) !== 1 || abs$11(d) !== 1 : abs$11(b) !== 1 || abs$11(c) !== 1;
 			const isTranslation = isUpright && a === 1 && d === 1;
 			for (const key in bounds) {
 				const cache = bounds[key];
@@ -18185,7 +19160,7 @@ var paper = (function() {
 			return instance;
 		});
 		splice(list, inserted, index, 0);
-		item._changed(Change.ATTRIBUTE);
+		item._changed(ChangeFlag.COMPOSITE);
 		return inserted;
 	}
 	function removeEffects(item, start = 0, end) {
@@ -18194,21 +19169,23 @@ var paper = (function() {
 		if (list) {
 			removed = splice(list, null, start, (end ?? list.length) - start);
 			for (const instance of removed) instance._item = instance._index = null;
-			if (removed.length) item._changed(Change.ATTRIBUTE);
+			if (removed.length) item._changed(ChangeFlag.COMPOSITE);
 			if (!list.length) item._effects = null;
 		}
 		return removed;
 	}
 	function getEffectOutput(item, matrix) {
 		const mx = hasNonScalingProfile(item) ? matrix?._orNullIfIdentity()?._shiftless() ?? null : null;
-		let output = item._effectOutput;
-		if (output === void 0 || item._effectVersion !== Effect._version || (mx ? !mx.equals(item._effectMatrix) : item._effectMatrix != null)) {
-			const art = item._hasEffects() && getEffectArt(item, matrix);
-			output = art ? item._applyEffects(art, mx) ?? art : null;
-			item._effectOutput = output;
-			item._effectMatrix = mx?.clone() ?? null;
-			item._effectVersion = Effect._version;
-		}
+		const key = getInheritedKey(itemStyleKeys);
+		const cached = key !== null ? item._effectOutputs?.get(key) : void 0;
+		if (cached && cached.version === Effect._version && (mx ? mx.equals(cached.matrix) : !cached.matrix)) return cached.output;
+		const art = getEffectArt(item, matrix);
+		const output = art ? item._applyEffects(art, mx) ?? art : null;
+		if (key !== null) keepInherited(item._effectOutputs ??= /* @__PURE__ */ new Map(), key, {
+			output,
+			matrix: mx?.clone() ?? null,
+			version: Effect._version
+		});
 		return output;
 	}
 	function getEffectArt(item, matrix) {
@@ -18221,7 +19198,7 @@ var paper = (function() {
 			for (const [i, child] of (source._children ?? []).entries()) {
 				const copied = copy._children[i];
 				const childMatrix = parentMatrix ? parentMatrix.appended(child._matrix) : hasNonScalingProfile(child) && child.view ? child.viewMatrix : null;
-				let output = getEffectOutput(child, childMatrix);
+				let output = child._getEffectOutput(childMatrix);
 				if (output) {
 					output = output.clone({ insert: false });
 					output.transform(child._matrix);
@@ -18237,7 +19214,7 @@ var paper = (function() {
 		return art;
 	}
 	function getPreviewBounds(item, matrix) {
-		const output = getEffectOutput(item, hasNonScalingProfile(item) && item.view ? item.viewMatrix : null);
+		const output = item._getEffectOutput(hasNonScalingProfile(item) && item.view ? item.viewMatrix : null);
 		const children = item._children;
 		const clipItem = item instanceof Group ? item._getClipItem() : null;
 		if (output || children && containsEffects(clipItem ?? item)) {
@@ -18463,7 +19440,7 @@ var paper = (function() {
 					if (point !== this._handleOut && (index > 0 || path._closed)) curves.at(index - 1)?._changed();
 					if (point !== this._handleIn) curves[index]?._changed();
 				}
-				path._changed(Change.SEGMENTS);
+				path._changed(ChangeFlag.GEOMETRY);
 			}
 		}
 		/**
@@ -18598,7 +19575,7 @@ var paper = (function() {
 			if (path && selection !== oldSelection) {
 				path._updateSelection(this, oldSelection, selection);
 				const project = path._project;
-				if (project) project._changed(Change.SELECTION, path._getChangeOwner());
+				if (project) project._changed(ChangeFlag.SELECTION, path._getChangeOwner());
 			}
 		}
 		_changeSelection(flag, selected) {
@@ -18884,7 +19861,7 @@ var paper = (function() {
 
 //#endregion
 //#region src/path/CurveLocation.ts
-	const { abs: abs$11 } = Math;
+	const { abs: abs$10 } = Math;
 	/**
 	* CurveLocation objects describe a location on {@link Curve} objects, as
 	* defined by the curve-time {@link #time}, a value between `0` (beginning of
@@ -19111,8 +20088,8 @@ var paper = (function() {
 			const p1 = this.curve._path;
 			if (p1 === location.curve._path) {
 				const epsilon = GEOMETRIC_EPSILON;
-				const diff = this.point.isClose(location.point, epsilon) ? abs$11(this.offset - location.offset) : Infinity;
-				return diff < epsilon || !!p1 && abs$11(p1.length - diff) < epsilon;
+				const diff = this.point.isClose(location.point, epsilon) ? abs$10(this.offset - location.offset) : Infinity;
+				return diff < epsilon || !!p1 && abs$10(p1.length - diff) < epsilon;
 			}
 			return false;
 		}
@@ -19316,7 +20293,7 @@ var paper = (function() {
 			this._index = this._path = null;
 		}
 		#changed() {
-			this._path?._changed(Change.STROKE);
+			this._path?._changed(ChangeFlag.STROKE);
 		}
 		/**
 		* The path whose stroke profile the stop is part of.
@@ -19416,7 +20393,7 @@ var paper = (function() {
 
 //#endregion
 //#region src/path/Curve.ts
-	const { abs: abs$10 } = Math;
+	const { abs: abs$9 } = Math;
 	/**
 	* The Curve object represents the parts of a path that are connected by
 	* two following {@link Segment} objects. The curves of a path can be accessed
@@ -19892,7 +20869,7 @@ var paper = (function() {
 		* @return {@true if the line is horizontal}
 		*/
 		isHorizontal() {
-			return this.isStraight() && abs$10(getCurveTangent(this.values, .5).y) < 1e-8;
+			return this.isStraight() && abs$9(getCurveTangent(this.values, .5).y) < 1e-8;
 		}
 		/**
 		* Checks if the curve is a straight vertical line.
@@ -19900,7 +20877,7 @@ var paper = (function() {
 		* @return {@true if the line is vertical}
 		*/
 		isVertical() {
-			return this.isStraight() && abs$10(getCurveTangent(this.values, .5).x) < 1e-8;
+			return this.isStraight() && abs$9(getCurveTangent(this.values, .5).x) < 1e-8;
 		}
 		/**
 		* {@grouptitle Positions on Curves}
@@ -20305,7 +21282,7 @@ var paper = (function() {
 
 //#endregion
 //#region src/path/PathItem.ts
-	const { abs: abs$9, max: max$13 } = Math;
+	const { abs: abs$8, max: max$12 } = Math;
 	/**
 	* The PathItem class is the base for any items that describe paths and
 	* offer standardized methods for drawing and path manipulation, such as
@@ -20369,7 +21346,7 @@ var paper = (function() {
 		}
 		set pathData(data) {
 			this.clear();
-			if (data) readSVGPath(data, this);
+			if (data) readSvgPath(data, this);
 		}
 		/**
 		* Returns the geometry of the path item as a region: the plain description
@@ -20396,11 +21373,13 @@ var paper = (function() {
 		}
 		_getStrokeOutline(matrix) {
 			const mx = matrix?._orNullIfIdentity()?._shiftless() ?? null;
-			let cached = this._strokeOutline;
-			if (!cached || (mx ? !mx.equals(cached.matrix) : cached.matrix !== null)) this._strokeOutline = cached = {
+			const key = getInheritedKey(strokeKeys);
+			const results = this._strokeOutlines ??= /* @__PURE__ */ new Map();
+			let cached = results.get(key);
+			if (!cached || (mx ? !mx.equals(cached.matrix) : cached.matrix !== null)) cached = keepInherited(results, key, {
 				outline: getStrokeOutline(this, mx),
 				matrix: mx?.clone() ?? null
-			};
+			});
 			return cached.outline;
 		}
 		_hasEffects() {
@@ -20916,7 +21895,7 @@ var paper = (function() {
 		return item._getPaths().map((path) => {
 			const { _segments: segments, _closed: closed } = path;
 			const matrix = item._getChildMatrix(path);
-			return writeSVGPath(segments.length, closed, (index, coordinates) => segments[index]._getCoordinates(matrix, coordinates), formatter);
+			return writeSvgPath(segments.length, closed, (index, coordinates) => segments[index]._getCoordinates(matrix, coordinates), formatter);
 		}).join("");
 	}
 	function interpolateParts(from, to, factor, [parts, partsFrom, partsTo], add, remove) {
@@ -20952,7 +21931,7 @@ var paper = (function() {
 		if (!self) {
 			const bounds1 = path1.getBounds(matrix1);
 			const bounds2 = path2.getBounds(matrix2);
-			const epsilon = getEpsilon(max$13(abs$9(bounds1.left), abs$9(bounds1.right), abs$9(bounds1.top), abs$9(bounds1.bottom), abs$9(bounds2.left), abs$9(bounds2.right), abs$9(bounds2.top), abs$9(bounds2.bottom)));
+			const epsilon = getEpsilon(max$12(abs$8(bounds1.left), abs$8(bounds1.right), abs$8(bounds1.top), abs$8(bounds1.bottom), abs$8(bounds2.left), abs$8(bounds2.right), abs$8(bounds2.top), abs$8(bounds2.bottom)));
 			if (!bounds1.intersects(bounds2, epsilon)) return [];
 		}
 		return getCurvesIntersections(path1.curves, getItemCurveValues(path1, matrix1), self ? null : path2.curves, self ? null : getItemCurveValues(path2, matrix2), include, returnFirst);
@@ -20965,7 +21944,7 @@ var paper = (function() {
 
 //#endregion
 //#region src/path/StrokeProfile.ts
-	const { abs: abs$8, floor: floor$2, min: min$12 } = Math;
+	const { abs: abs$7, floor, min: min$11 } = Math;
 	const tMin = CURVETIME_EPSILON;
 	const tMax = 1 - tMin;
 	/**
@@ -21005,9 +21984,9 @@ var paper = (function() {
 		}
 		getOffsetAt(index) {
 			const { curves } = this.#path;
-			const i = floor$2(index);
+			const i = floor(index);
 			let offset = 0;
-			for (let j = 0, l = min$12(i, curves.length); j < l; j++) offset += curves[j].length;
+			for (let j = 0, l = min$11(i, curves.length); j < l; j++) offset += curves[j].length;
 			return i < curves.length ? offset + (index - i) * curves[i].length : offset;
 		}
 		sort() {
@@ -21019,7 +21998,7 @@ var paper = (function() {
 			this.release(stops);
 			this._stops = stops;
 			if (!stops.length) path._strokeProfile = null;
-			path._changed(Change.STROKE);
+			path._changed(ChangeFlag.STROKE);
 		}
 		release(stops) {
 			for (const stop of this._stops) if (!stops.includes(stop)) stop._detach();
@@ -21060,8 +22039,8 @@ var paper = (function() {
 					let total = 0;
 					for (let j = 0; j < span; j++) {
 						const { length } = curves[(before + j) % curves.length];
-						if (j < floor$2(d)) position += length;
-						else if (j === floor$2(d)) position += (d - j) * length;
+						if (j < floor(d)) position += length;
+						else if (j === floor(d)) position += (d - j) * length;
 						total += length;
 					}
 					stop._index = index + (total ? position / total : d / span);
@@ -21167,7 +22146,7 @@ var paper = (function() {
 			const { part, reversed } = run1;
 			const gap = reversed ? run2.start + run2.length - run1.start : run1.start + run1.length - run2.start;
 			const epsilon = part ? GEOMETRIC_EPSILON * part.length : 0;
-			return !!part && run2.part === part && !run2.reversed === !reversed && (abs$8(gap) < epsilon || part.closed && abs$8(gap - part.length) < epsilon);
+			return !!part && run2.part === part && !run2.reversed === !reversed && (abs$7(gap) < epsilon || part.closed && abs$7(gap - part.length) < epsilon);
 		};
 		const joined = [];
 		for (const run of runs) {
@@ -21186,7 +22165,11 @@ var paper = (function() {
 			const end = start + length;
 			const before = closed || i > 0 ? !(isCyclic && i === 0) : void 0;
 			const after = closed || i < count - 1 ? !(isCyclic && i === count - 1) : void 0;
-			const list = part ? getProfileEntries(part, start, end, reversed ? after : before, reversed ? before : after, fallbacks) : [];
+			const list = part ? getProfileEntries(part, start, end, {
+				hasStart: reversed ? after : before,
+				hasEnd: reversed ? before : after,
+				fallbacks
+			}) : [];
 			if (reversed) list.reverse();
 			for (const entry of list) {
 				entry.offset = offset + (reversed ? length - entry.offset : entry.offset);
@@ -21224,13 +22207,13 @@ var paper = (function() {
 		let rest = fraction * total;
 		let i = 0;
 		while (i < count - 1 && rest >= lengths[i]) rest -= lengths[i++];
-		const index = start + i + (lengths[i] ? min$12(rest / lengths[i], 1) : 0);
+		const index = start + i + (lengths[i] ? min$11(rest / lengths[i], 1) : 0);
 		return path._closed ? index % curves.length : index;
 	}
 
 //#endregion
 //#region src/path/Path.ts
-	const { min: min$11, max: max$12 } = Math;
+	const { min: min$10, max: max$11 } = Math;
 	/**
 	* The path item represents a path in a Paper.js project. Paths are created
 	* with `new Path()` or {@link PathItem.create(segments)}, and shapes with
@@ -21304,30 +22287,23 @@ var paper = (function() {
 		}
 		_changed(flags) {
 			super._changed(flags);
-			if (flags & (ChangeFlag.GEOMETRY | ChangeFlag.ATTRIBUTE)) {
-				const parent = this._parent;
-				if (parent instanceof CompoundPath) {
-					parent._outline = void 0;
-					if (flags & ChangeFlag.GEOMETRY) parent._alignedDashes = void 0;
-				}
+			const parent = this._parent;
+			if (parent instanceof CompoundPath && flags & (ChangeFlag.GEOMETRY | ChangeFlag.TRANSFORM | ChangeFlag.STROKE | ChangeFlag.COMPOSITE)) {
+				parent._outline = void 0;
+				parent._alignedDashes = void 0;
+				parent._strokeOutlines = void 0;
 			}
 			if (flags & ChangeFlag.GEOMETRY) {
-				if (!(flags & ChangeFlag.MATRIX)) {
-					this._length = this._area = void 0;
-					if (flags & ChangeFlag.SEGMENTS) this._version++;
-					else if (this._curves) for (const curve of this._curves) curve._changed();
-				}
+				this._length = this._area = void 0;
+				this._version++;
 			}
-			if (flags & (ChangeFlag.GEOMETRY | ChangeFlag.STROKE)) {
-				this._strokeOutline = void 0;
-				if (this._parent instanceof CompoundPath) this._parent._strokeOutline = void 0;
-			}
+			if (flags & (ChangeFlag.GEOMETRY | ChangeFlag.STROKE)) this._strokeOutlines = void 0;
 		}
 		_getPaths() {
 			return [this];
 		}
 		_hasStrokeProfile() {
-			return !!this._strokeProfile && this.hasStroke();
+			return !!this._strokeProfile && !!this.style._getPaint().stroke;
 		}
 		get style() {
 			const parent = this._parent;
@@ -21444,17 +22420,23 @@ var paper = (function() {
 					const length = this._curves.length = this._countCurves();
 					if (isClosed && length) this._curves[length - 1] = new Curve(this, this._segments[length - 1], this._segments[0]);
 				}
-				this._changed(Change.SEGMENTS);
+				this._changed(ChangeFlag.GEOMETRY);
 			}
 		}
 		isEmpty() {
 			return !this._segments.length;
 		}
 		_transformContent(matrix, options) {
-			const coords = new Array(6);
-			for (const segment of this._segments) segment._transformCoordinates(matrix, coords);
+			const [a, b, c, d, tx, ty] = matrix._values;
+			if (a === 1 && b === 0 && c === 0 && d === 1) for (const segment of this._segments) {
+				segment._point._x += tx;
+				segment._point._y += ty;
+			}
+			else {
+				const coords = new Array(6);
+				for (const segment of this._segments) segment._transformCoordinates(matrix, coords);
+			}
 			if (options?.strokes) this._scaleStroke(matrix);
-			this._length = this._area = this._outline = void 0;
 			if (this._curves) for (const curve of this._curves) curve._changed();
 			return true;
 		}
@@ -21481,7 +22463,7 @@ var paper = (function() {
 				const total = this._countCurves();
 				const start = index > 0 && index + amount - 1 === total ? index - 1 : index;
 				let insert = start;
-				const end = min$11(start + amount, total);
+				const end = min$10(start + amount, total);
 				if (moved) {
 					curves.splice(start, 0, ...moved);
 					insert += moved.length;
@@ -21490,7 +22472,7 @@ var paper = (function() {
 				this._adjustCurves(start, end);
 			}
 			this._strokeProfile?.insert(index, amount);
-			this._changed(Change.SEGMENTS);
+			this._changed(ChangeFlag.GEOMETRY);
 			return added;
 		}
 		_adjustCurves(start, end) {
@@ -21635,7 +22617,7 @@ var paper = (function() {
 			if (from > to && this._closed) return this.removeSegments(from).concat(this.removeSegments(0, to));
 			const segments = this._segments;
 			const count = segments.length;
-			to = min$11(to, count);
+			to = min$10(to, count);
 			if (this._strokeProfile && from < to) this._strokeProfile.remove(from, to);
 			let curves = this._curves;
 			const removed = segments.splice(from, to - from);
@@ -21653,7 +22635,7 @@ var paper = (function() {
 				for (const curve of curves) curve._path = null;
 				this._adjustCurves(index, index);
 			}
-			this._changed(Change.SEGMENTS);
+			this._changed(ChangeFlag.GEOMETRY);
 			return removed;
 		}
 		/**
@@ -21708,8 +22690,9 @@ var paper = (function() {
 			return area;
 		}
 		/**
-		* Specifies whether the path and all its segments are selected. Cannot be
-		* `true` on an empty path.
+		* Specifies whether all segments of the path are selected. Cannot be `true`
+		* on an empty path. Setting it to `true` selects all segments, to `false`
+		* deselects the path and all segments.
 		*
 		* @example {@paperscript}
 		* // A path is fully selected, if all of its segments are selected:
@@ -21742,18 +22725,56 @@ var paper = (function() {
 		*/
 		get fullySelected() {
 			const { length } = this._segments;
-			return this.selected && length > 0 && this._segmentSelection === length * SegmentSelection.ALL;
+			return length > 0 && this._segmentSelection === length * SegmentSelection.ALL;
 		}
 		set fullySelected(selected) {
 			if (selected) this._selectSegments(true);
-			this.selected = selected;
+			else this.selected = false;
 		}
-		get selection() {
-			return super.selection;
+		/**
+		* Specifies whether the path is selected, by its own state or while any of
+		* its segments is selected. Setting it to `false` also deselects all
+		* segments.
+		*
+		* Paper.js draws the visual outlines of selected items on top of your
+		* project. This can be useful for debugging, as it allows you to see the
+		* construction of paths, position of path curves, individual segment points
+		* and bounding boxes of symbol and raster items.
+		*
+		* @see Project#selectedItems
+		* @see Segment#selected
+		* @see SelectablePoint#selected
+		*
+		* @example {@paperscript}
+		* // Selecting an item:
+		* var path = Path.circle({
+		*     center: [80, 50],
+		*     radius: 35
+		* });
+		* path.selected = true; // Select the path
+		*
+		* @example {@paperscript}
+		* // A path is selected, if one or more of its segments is selected:
+		* var path = Path.circle({
+		*     center: [80, 50],
+		*     radius: 35
+		* });
+		*
+		* // Select the second segment of the path:
+		* path.segments[1].selected = true;
+		*
+		* // If the path is selected (which it is), set its fill color to red:
+		* if (path.selected) {
+		*     path.fillColor = 'red';
+		* }
+		*
+		*/
+		get selected() {
+			return super.selected;
 		}
-		set selection(selection) {
-			if (!(selection & ItemSelection.ITEM)) this._selectSegments(false);
-			super.selection = selection;
+		set selected(selected) {
+			if (!selected) this._selectSegments(false);
+			super.selected = selected;
 		}
 		_selectSegments(selected) {
 			const segments = this._segments;
@@ -21761,10 +22782,12 @@ var paper = (function() {
 			const selection = selected ? SegmentSelection.ALL : 0;
 			this._segmentSelection = selection * length;
 			for (let i = 0; i < length; i++) segments[i]._selection = selection;
+			this._changeSelection(ItemSelection.SEGMENTS, selected && length > 0);
 		}
 		_updateSelection(segment, oldSelection, newSelection) {
 			segment._selection = newSelection;
-			if ((this._segmentSelection += newSelection - oldSelection) > 0) this.selected = true;
+			this._segmentSelection += newSelection - oldSelection;
+			this._changeSelection(ItemSelection.SEGMENTS, this._segmentSelection > 0);
 		}
 		/**
 		* Divides the path on the curve at the given offset or location into two
@@ -22016,7 +23039,7 @@ var paper = (function() {
 					runs.splice(1, 0, {
 						part: null,
 						start: 0,
-						length: max$12(gap, 0)
+						length: max$11(gap, 0)
 					});
 				}
 				setStrokeProfileRuns(this, runs);
@@ -22060,7 +23083,7 @@ var paper = (function() {
 			}
 			this._curves = void 0;
 			this._strokeProfile?.reverse();
-			this._changed(Change.SEGMENTS);
+			this._changed(ChangeFlag.GEOMETRY);
 			return this;
 		}
 		interpolate(from, to, factor) {
@@ -22072,7 +23095,7 @@ var paper = (function() {
 			], () => this.add(new Segment()), (start) => this.removeSegments(start));
 			this.closed = from._closed;
 			this.strokeProfile = profile;
-			this._changed(Change.GEOMETRY);
+			this._changed(ChangeFlag.GEOMETRY);
 		}
 		flatten(flatness) {
 			const { parts } = new PathFlattener(this, {
@@ -22162,14 +23185,16 @@ var paper = (function() {
 		*/
 		getLocationAt(offset) {
 			if (typeof offset === "number") {
-				const { curves } = this;
-				let length = 0;
-				for (const curve of curves) {
-					const start = length;
-					length += curve.length;
-					if (length > offset) return curve.getLocationAt(offset - start);
+				if (offset >= 0) {
+					const { curves } = this;
+					let length = 0;
+					for (const curve of curves) {
+						const start = length;
+						length += curve.length;
+						if (length > offset) return curve.getLocationAt(offset - start);
+					}
+					if (curves.length > 0 && offset <= this.length) return new CurveLocation(curves.at(-1), 1);
 				}
-				if (curves.length > 0 && offset <= this.length) return new CurveLocation(curves.at(-1), 1);
 			} else if (offset instanceof CurveLocation && offset.path === this) return offset;
 			return null;
 		}
@@ -22229,7 +23254,7 @@ var paper = (function() {
 		quadraticCurveTo(...args) {
 			const [control, end] = getCommandPoints(args, 2);
 			const current = getCurrentSegment(this)._point;
-			this.cubicCurveTo(control.add(current.subtract(control).multiply(1 / 3)), control.add(end.subtract(control).multiply(1 / 3)), end);
+			this.cubicCurveTo(...getCubicHandles(current, control, end), end);
 			return this;
 		}
 		curveTo(through, to, time = .5) {
@@ -22366,7 +23391,7 @@ var paper = (function() {
 			const profile = stops?.length ? new StrokeProfile(this, stops) : null;
 			this._strokeProfile?.release(profile?._stops ?? []);
 			this._strokeProfile = profile;
-			this._changed(Change.STROKE);
+			this._changed(ChangeFlag.STROKE);
 		}
 		/**
 		* Returns the pen of the {@link #strokeProfile} at the given offset
@@ -22676,7 +23701,9 @@ var paper = (function() {
 	* path direction.
 	*
 	* All the paths in a compound path take on the style of the compound path and
-	* can be accessed through its {@link Item#children} list.
+	* can be accessed through its {@link Item#children} list. Styles set on one of
+	* them are set on the compound path. Those that a path had before are its own
+	* again once it is removed.
 	*/
 	var CompoundPath = class CompoundPath extends PathItem {
 		constructor(...args) {
@@ -22817,11 +23844,11 @@ var paper = (function() {
 		}
 		_changed(flags) {
 			super._changed(flags);
-			if (flags & (ChangeFlag.GEOMETRY | ChangeFlag.STROKE)) this._strokeOutline = void 0;
-			if (flags & ChangeFlag.STROKE) for (const child of this._children) child._bounds = child._strokeOutline = void 0;
+			if (flags & (ChangeFlag.GEOMETRY | ChangeFlag.STROKE | ChangeFlag.CHILDREN)) this._strokeOutlines = void 0;
+			if (flags & ChangeFlag.STROKE) for (const child of this._children) child._bounds = child._strokeOutlines = void 0;
 		}
 		_hasStrokeProfile() {
-			return this.hasStroke() && this._children.some((child) => child._strokeProfile);
+			return !!this._style._getPaint().stroke && this._children.some((child) => child._strokeProfile);
 		}
 		_hitTestChildren(point, options, viewMatrix) {
 			return super._hitTestChildren(point, options.class === Path ? options : Object.assign(Object.create(options), { fill: false }), viewMatrix);
@@ -22832,10 +23859,10 @@ var paper = (function() {
 		_drawGeometry(ctx, matrix) {
 			for (const child of this._children) drawGeometry(child, ctx, matrix);
 		}
-		_drawSelected(ctx, matrix, selectionItems) {
+		_drawSelected(ctx, matrix) {
 			for (const child of this._children) {
 				const childMatrix = child._matrix;
-				if (!selectionItems[child.id]) child._drawSelected(ctx, childMatrix.isIdentity() ? matrix : matrix.appended(childMatrix));
+				if (!child.selected) child._drawSelected(ctx, childMatrix.isIdentity() ? matrix : matrix.appended(childMatrix));
 			}
 		}
 		moveTo(point, y) {
@@ -22946,7 +23973,7 @@ var paper = (function() {
 
 //#endregion
 //#region src/path/boolean.ts
-	const { abs: abs$7, min: min$10 } = Math;
+	const { abs: abs$6, min: min$9 } = Math;
 	function getLocalCopy(item) {
 		const copy = item.clone({ insert: false });
 		copy.matrix.reset();
@@ -23046,10 +24073,11 @@ var paper = (function() {
 	}
 	function combinePaths(paths, operation) {
 		const list = [paths ?? []].flat();
-		const { booleanOperators, combineBalanced, traceRegions } = getFeature("boolean");
+		const { booleanOperators, combineBalanced, traceRegions, uniteRegions } = getFeature("boolean");
+		const getOperandRegion = (path) => getRegion(getOperand(path));
 		const isUnite = operation === "unite" || operation === "subtract";
 		const combination = isUnite ? "unite" : "intersect";
-		return list.length < 2 ? list[0] ?? null : list.some((item) => item._getPaths().some((path) => path._strokeProfile)) ? combineBalanced(list, (path1, path2) => traceBoolean(path1, path2, combination, { insert: false }), isUnite ? (path) => path.bounds : void 0) : createPathItem(combineBalanced(list.map((path) => getRegion(getOperand(path))), (region1, region2) => traceRegions(region1, region2, booleanOperators[combination]), isUnite ? getRegionBounds : void 0));
+		return list.length < 2 ? list[0] ?? null : list.some((item) => item._getPaths().some((path) => path._strokeProfile)) ? combineBalanced(list, (path1, path2) => traceBoolean(path1, path2, combination, { insert: false }), isUnite ? (path) => path.bounds : void 0) : createPathItem(isUnite ? uniteRegions(list.map(getOperandRegion)) : combineBalanced(list.map(getOperandRegion), (region1, region2) => traceRegions(region1, region2, booleanOperators.intersect)));
 	}
 	function splitBoolean(path1, path2, operation, options) {
 		const operand1 = getAppliedCopy(path1, { simplify: true });
@@ -23083,7 +24111,7 @@ var paper = (function() {
 	function reorientPaths(paths, fillRule, clockwise) {
 		if (paths.length) {
 			const values = paths.map((path) => getPathValues(path, path._matrix._orNullIfIdentity()));
-			const largest = values.map(getPathArea).reduce((largest, area) => abs$7(area) > abs$7(largest) ? area : largest);
+			const largest = values.map(getPathArea).reduce((largest, area) => abs$6(area) > abs$6(largest) ? area : largest);
 			clockwise ??= largest >= 0;
 			const outlines = getFeature("boolean").traceGraph([{
 				fillRule,
@@ -23097,7 +24125,7 @@ var paper = (function() {
 			const results = paths.map(() => []);
 			for (const { segments, sources } of outlines) {
 				const indices = [...new Set(sources.map((source) => source.path))];
-				const index = min$10(...indices);
+				const index = min$9(...indices);
 				let path = paths[index];
 				if (indices.length === 1 && counts[index] === 1) {
 					const { time1, time2 } = sources[0];
@@ -23124,7 +24152,7 @@ var paper = (function() {
 
 //#endregion
 //#region src/path/offset.ts
-	const { abs: abs$6 } = Math;
+	const { abs: abs$5 } = Math;
 	function offsetPathItem(item, distance, options) {
 		const { offset, offsetPath } = getFeature("offset");
 		const path = getAppliedCopy(item);
@@ -23137,7 +24165,7 @@ var paper = (function() {
 			paths: offsetPath(getPathValues(paths[0]), distance, options ?? {}),
 			fillRule: path.fillRule
 		}).reduce();
-		if (stops.length) setOffsetProfiles(result, stops, abs$6(distance));
+		if (stops.length) setOffsetProfiles(result, stops, abs$5(distance));
 		return placeResult(item, result, options);
 	}
 	function outlinePathItem(item, options) {
@@ -23155,12 +24183,13 @@ var paper = (function() {
 	function expandStroke(path, matrix, source = path) {
 		if (path.hasStroke()) {
 			let outline;
-			if (matrix || source !== path) {
+			if (source !== path || matrix && !path.strokeScaling) {
 				outline = source._getStrokeOutline(matrix).clone({ insert: false });
 				outline.set({
 					fillColor: path.strokeColor,
 					strokeColor: null
 				});
+				if (source === path) transformItem(outline, path._matrix);
 			} else outline = path.outline({ insert: false });
 			if (path.hasFill()) {
 				path.strokeColor = null;
@@ -23253,7 +24282,7 @@ var paper = (function() {
 
 //#endregion
 //#region src/path/bounds.ts
-	const { SQRT2, min: min$9, max: max$11 } = Math;
+	const { SQRT2, min: min$8, max: max$10 } = Math;
 	let scratchCoords = new Array(6);
 	let scratchPrevCoords = new Array(6);
 	const scratchMin = new Array(2);
@@ -23291,16 +24320,14 @@ var paper = (function() {
 	* @private
 	*/
 	function getSegmentStrokeBounds(segments, closed, path, matrix, options) {
-		const { style } = path;
+		const { stroke } = path.style._getPaint();
 		const alignment = getStrokeAlignment(path);
-		if (!style.hasStroke() || alignment === "inside") return getSegmentBounds(segments, closed, path, matrix, options);
-		const strokeRadius = style.strokeWidth / (alignment === "outside" ? 1 : 2);
+		if (!stroke || alignment === "inside") return getSegmentBounds(segments, closed, path, matrix, options);
+		const strokeRadius = stroke.width / (alignment === "outside" ? 1 : 2);
 		const strokeMatrix = getStrokeMatrix(path, matrix, options);
 		const strokePadding = Matrix._getCircleExtents(strokeRadius, strokeMatrix);
 		let bounds = getSegmentBounds(segments, closed, path, matrix, options, strokePadding);
-		const join = style.strokeJoin;
-		const cap = style.strokeCap;
-		const { miterLimit } = style;
+		const { join, cap, miterLimit } = stroke;
 		const joinBounds = new Rectangle(new Size(strokePadding).multiply(2));
 		function addPoint(point) {
 			bounds = bounds.include(point);
@@ -23313,17 +24340,17 @@ var paper = (function() {
 			if (join === "round" || segment.isSmooth()) addRound(segment);
 			else addBevelJoin(segment, join, strokeRadius, miterLimit, matrix, strokeMatrix, addPoint);
 		}
-		function addCap(segment) {
+		function addCap(segment, curve) {
 			if (cap === "round") addRound(segment);
-			else addSquareCap(segment, cap, strokeRadius, matrix, strokeMatrix, addPoint);
+			else addSquareCap(segment, curve, cap, strokeRadius, matrix, strokeMatrix, addPoint);
 		}
 		const length = segments.length - (closed ? 0 : 1);
 		if (length > 0) {
 			for (let i = 1; i < length; i++) addJoin(segments[i]);
 			if (closed) addJoin(segments[0]);
 			else {
-				addCap(segments[0]);
-				addCap(segments.at(-1));
+				addCap(segments[0], segments[0].curve);
+				addCap(segments.at(-1), segments.at(-2).curve);
 			}
 		}
 		return bounds;
@@ -23346,11 +24373,10 @@ var paper = (function() {
 		}
 		addPoint(point.add(normal2.transform(strokeMatrix)));
 	}
-	function addSquareCap(segment, cap, radius, matrix, strokeMatrix, addPoint) {
+	function addSquareCap(segment, curve, cap, radius, matrix, strokeMatrix, addPoint) {
 		let point = segment._point.transform(matrix);
-		const location = segment.location;
-		const { time } = location;
-		const vector = getStrokeNormal(location.curve, time, time === 0 ? radius : -radius, matrix, strokeMatrix);
+		const time = segment === curve._segment1 ? 0 : 1;
+		const vector = getStrokeNormal(curve, time, time === 0 ? radius : -radius, matrix, strokeMatrix);
 		const normal = vector.transform(strokeMatrix);
 		if (cap === "square") {
 			addPoint(point.subtract(normal));
@@ -23367,17 +24393,16 @@ var paper = (function() {
 	*/
 	function getSegmentHandleBounds(segments, closed, path, matrix, options) {
 		if (!segments.length) return new Rectangle();
-		const { style } = path;
+		const { stroke } = path.style._getPaint();
 		const alignment = getStrokeAlignment(path);
-		const stroke = options.stroke && style.hasStroke() && alignment !== "inside";
 		let strokePadding;
 		let joinPadding;
-		if (stroke) {
+		if (options.stroke && stroke && alignment !== "inside") {
 			const strokeMatrix = getStrokeMatrix(path, matrix, options);
-			const strokeRadius = style.strokeWidth / (alignment === "outside" ? 1 : 2);
+			const strokeRadius = stroke.width / (alignment === "outside" ? 1 : 2);
 			let joinRadius = strokeRadius;
-			if (style.strokeJoin === "miter") joinRadius = strokeRadius * style.miterLimit;
-			if (style.strokeCap === "square") joinRadius = max$11(joinRadius, strokeRadius * SQRT2);
+			if (stroke.join === "miter") joinRadius = strokeRadius * stroke.miterLimit;
+			if (stroke.cap === "square") joinRadius = max$10(joinRadius, strokeRadius * SQRT2);
 			strokePadding = Matrix._getCircleExtents(strokeRadius, strokeMatrix);
 			joinPadding = Matrix._getCircleExtents(joinRadius, strokeMatrix);
 		}
@@ -23394,10 +24419,10 @@ var paper = (function() {
 				const paddingY = padding?.[1] ?? 0;
 				const x = coords[j];
 				const y = coords[j + 1];
-				x1 = min$9(x1, x - paddingX);
-				x2 = max$11(x2, x + paddingX);
-				y1 = min$9(y1, y - paddingY);
-				y2 = max$11(y2, y + paddingY);
+				x1 = min$8(x1, x - paddingX);
+				x2 = max$10(x2, x + paddingX);
+				y1 = min$8(y1, y - paddingY);
+				y2 = max$10(y2, y + paddingY);
 			}
 		}
 		return new Rectangle(x1, y1, x2 - x1, y2 - y1);
@@ -23443,7 +24468,7 @@ var paper = (function() {
 			}
 		}
 	}
-	const { max: max$10 } = Math;
+	const { max: max$9 } = Math;
 	/**
 	* Hit-tests the path, see Item#hitTest().
 	*
@@ -23457,22 +24482,23 @@ var paper = (function() {
 		const closed = path._closed;
 		const strokeSpace = strokeMatrix?.inverted();
 		const strokePoint = point.transform(strokeSpace);
-		const tolerancePadding = strokeSpace ? new Size(Matrix._getCircleExtents(max$10(tolerance, EPSILON), path.view._matrix._shiftless())) : options._tolerancePadding;
+		const tolerancePadding = strokeSpace ? new Size(Matrix._getCircleExtents(max$9(tolerance, EPSILON), path.view._matrix._shiftless())) : options._tolerancePadding;
 		let strokePadding = tolerancePadding;
 		let join = "round";
 		let cap = "round";
 		let miterLimit = 0;
 		let location = null;
 		const hits = options.all ? [] : null;
-		const hitStroke = options.stroke && style.hasStroke();
+		const stroke = options.stroke ? style._getPaint().stroke : null;
+		const hitStroke = !!stroke;
 		const hitFill = options.fill && !!style.fillColor;
 		const hitCurves = options.curves;
-		const alignment = hitStroke ? getStrokeAlignment(path) : "center";
-		const strokeRadius = hitStroke ? style.strokeWidth / (alignment === "center" ? 2 : 1) : hitFill && tolerance > 0 || hitCurves ? 0 : null;
-		if (strokeRadius) {
-			join = style.strokeJoin;
-			cap = style.strokeCap;
-			miterLimit = style.miterLimit;
+		const alignment = stroke ? getStrokeAlignment(path) : "center";
+		const strokeRadius = stroke ? stroke.width / (alignment === "center" ? 2 : 1) : hitFill && tolerance > 0 || hitCurves ? 0 : null;
+		if (stroke) {
+			join = stroke.join;
+			cap = stroke.cap;
+			miterLimit = stroke.miterLimit;
 			strokePadding = strokePadding.add(strokeRadius);
 		}
 		function isCloseEnough(point, padding) {
@@ -23519,7 +24545,7 @@ var paper = (function() {
 				if (isJoin) {
 					addToArea(segment._point.transform(strokeSpace));
 					addBevelJoin(segment, join, radius, miterLimit, strokeSpace, null, addToArea);
-				} else addSquareCap(segment, cap, radius, strokeSpace, null, addToArea);
+				} else addSquareCap(segment, segment.location.curve, cap, radius, strokeSpace, null, addToArea);
 				if (!area.isEmpty()) return area.contains(strokePoint) || isCloseEnough(area.getNearestPoint(strokePoint), tolerancePadding);
 			}
 		}
@@ -23565,7 +24591,8 @@ var paper = (function() {
 			}
 		}
 		if (location && alignment !== "center") {
-			if ((path._parent instanceof CompoundPath ? path._parent : path)._contains(point) !== (alignment === "inside")) location = null;
+			const parent = path._parent;
+			if ((parent instanceof CompoundPath ? parent._contains(point.transform(path._matrix)) : path._contains(point)) !== (alignment === "inside")) location = null;
 		}
 		const result = !location && hitFill && path._contains(point) || location && !hitStroke && !hitCurves ? new HitResult("fill", path) : location ? new HitResult(hitStroke ? "stroke" : "curve", path, {
 			location,
@@ -23770,7 +24797,7 @@ var paper = (function() {
 
 //#endregion
 //#region src/path/draw.ts
-	const { PI: PI$2, abs: abs$5, max: max$9 } = Math;
+	const { PI: PI$2, abs: abs$4, max: max$8 } = Math;
 	const coords = new Array(6);
 	function drawPathGeometry(path, ctx, matrix) {
 		drawSegments(ctx, path, matrix);
@@ -23781,7 +24808,7 @@ var paper = (function() {
 		const size = segmentSize ?? handleSize;
 		const { width, height, center } = path.internalBounds;
 		const { a, b, c, d } = matrix;
-		const extent = path._segmentSelection || path.isEmpty() ? Infinity : max$9(abs$5(a) * width + abs$5(c) * height, abs$5(b) * width + abs$5(d) * height);
+		const extent = path._segmentSelection || path.isEmpty() ? Infinity : max$8(abs$4(a) * width + abs$4(c) * height, abs$4(b) * width + abs$4(d) * height);
 		const { fillStyle } = ctx;
 		if (extent < size) {
 			const { x, y } = matrix._transformPoint(center);
@@ -23839,7 +24866,7 @@ var paper = (function() {
 				pX = x * a + y * c + tx;
 				pY = x * b + y * d + ty;
 			}
-			if (segmentSize > 0 && !(selection === lastSelection && abs$5(pX - lastX) < half && abs$5(pY - lastY) < half)) {
+			if (segmentSize > 0 && !(selection === lastSelection && abs$4(pX - lastX) < half && abs$4(pY - lastY) < half)) {
 				drawPoint(ctx, pX, pY, segmentSize, fillStyle, !!(selection & SegmentSelection.POINT));
 				lastX = pX;
 				lastY = pY;
@@ -24021,7 +25048,7 @@ var paper = (function() {
 //#endregion
 //#region src/path/crossing.ts
 	const lengthFraction = 1 / 32;
-	const { min: min$8 } = Math;
+	const { min: min$7 } = Math;
 	function isCrossing(location) {
 		const intersection = location._intersection;
 		if (!intersection) return false;
@@ -24059,7 +25086,7 @@ var paper = (function() {
 			addOffsets(c4, false);
 		}
 		const { point } = location;
-		const offset = min$8(...offsets);
+		const offset = min$7(...offsets);
 		const v2 = t1Inside ? getCurveTangent(c2.values, t1) : c2.getPointAt(offset).subtract(point);
 		const v1 = t1Inside ? v2.negate() : c1.getPointAt(-offset).subtract(point);
 		const v4 = t2Inside ? getCurveTangent(c4.values, t2) : c4.getPointAt(offset).subtract(point);
@@ -24075,7 +25102,7 @@ var paper = (function() {
 //#region src/path/PathFlattener.ts
 	const defaultFlatness = .25;
 	const defaultRecursion = 32;
-	const { sqrt: sqrt$2 } = Math;
+	const { sqrt: sqrt$1 } = Math;
 	/**
 	* @private
 	*/
@@ -24128,7 +25155,7 @@ var paper = (function() {
 				} else {
 					const dx = curve[6] - curve[0];
 					const dy = curve[7] - curve[1];
-					const distance = sqrt$2(dx * dx + dy * dy);
+					const distance = sqrt$1(dx * dx + dy * dy);
 					if (distance > 0) {
 						length += distance;
 						parts.push({
@@ -24213,7 +25240,8 @@ var paper = (function() {
 
 //#endregion
 //#region src/text/TextItem.ts
-	const { max: max$8, PI: PI$1 } = Math;
+	const { max: max$7, PI: PI$1 } = Math;
+	const barOutline = parseSvgPath("M0,0h1v1h-1z");
 	const thicknessDivisor = 15;
 	const underlineDivisor = 8;
 	const strikethroughRise = .3;
@@ -24275,10 +25303,10 @@ var paper = (function() {
 		}
 		_changed(flags) {
 			super._changed(flags);
-			if (flags & (ChangeFlag.GEOMETRY | ChangeFlag.STYLE)) {
-				this._layout = this._fontMetrics = null;
+			if (flags & (ChangeFlag.GEOMETRY | ChangeFlag.STROKE | ChangeFlag.PAINT)) {
+				this._layout = this._fontMetrics = this._outlines = null;
 				const next = this.nextTextItem;
-				if (next) next._changed(Change.GEOMETRY);
+				if (next) next._changed(ChangeFlag.GEOMETRY);
 			}
 		}
 		copyContent(source) {
@@ -24289,7 +25317,7 @@ var paper = (function() {
 				const key = `_${name}`;
 				this[key] = source[key];
 			}
-			this._changed(Change.CONTENT);
+			this._changed(ChangeFlag.CONTENT | ChangeFlag.GEOMETRY);
 		}
 		_getStyleDefaults() {
 			return textStyleDefaults;
@@ -24297,6 +25325,10 @@ var paper = (function() {
 		_getStyles(key) {
 			const story = this._story;
 			return itemKeys.has(key) ? null : paragraphKeys.has(key) ? story._paragraphs : story._runs.map((run) => run.style);
+		}
+		_transformColors(matrix, options) {
+			const story = this._story;
+			if (story._items[0] === this) for (const { style } of story._runs) style._transformColors(matrix, options);
 		}
 		/**
 		* The direction the text's lines run in: `'horizontal'`, or `'vertical'`
@@ -24312,7 +25344,7 @@ var paper = (function() {
 		set orientation(orientation) {
 			if (orientation !== this._orientation) {
 				this._orientation = orientation;
-				this._changed(Change.GEOMETRY);
+				this._changed(ChangeFlag.GEOMETRY);
 			}
 		}
 		/**
@@ -24325,7 +25357,7 @@ var paper = (function() {
 		set textPath(path) {
 			this.removeChildren();
 			if (path) this.addChild(path);
-			this._changed(Change.GEOMETRY);
+			this._changed(ChangeFlag.GEOMETRY);
 		}
 		get children() {
 			return null;
@@ -24367,7 +25399,7 @@ var paper = (function() {
 			story._append(other);
 			items.splice(items.indexOf(this) + 1, 0, ...joined);
 			for (const item of joined) item._story = story;
-			story._changed(Change.CONTENT);
+			story._changed(ChangeFlag.CONTENT | ChangeFlag.GEOMETRY);
 			return true;
 		}
 		/**
@@ -24399,16 +25431,16 @@ var paper = (function() {
 					own._paragraphs[0] = Style._create(story._getParagraph(start).style, own);
 					items.splice(index, 1);
 					this._story = own;
-					story._changed(Change.CONTENT);
-					this._changed(Change.CONTENT);
+					story._changed(ChangeFlag.CONTENT | ChangeFlag.GEOMETRY);
+					this._changed(ChangeFlag.CONTENT | ChangeFlag.GEOMETRY);
 				} else {
 					const at = which === "before" ? index : index + 1;
 					const start = items[at].visibleRange._start;
 					const moved = items.splice(at, items.length - at);
 					const rest = story._extract(start, moved);
 					for (const item of moved) item._story = rest;
-					story._changed(Change.CONTENT);
-					rest._changed(Change.CONTENT);
+					story._changed(ChangeFlag.CONTENT | ChangeFlag.GEOMETRY);
+					rest._changed(ChangeFlag.CONTENT | ChangeFlag.GEOMETRY);
 				}
 				return true;
 			}
@@ -24452,8 +25484,9 @@ var paper = (function() {
 		}
 		_getStrokeWidth(options) {
 			let width = 0;
-			if (options.stroke) {
-				for (const { pieces } of this._getLayout()) for (const { style } of pieces) if (style.hasStroke()) width = max$8(width, style.strokeWidth);
+			if (options.stroke) for (const { pieces } of this._getLayout()) for (const { style } of pieces) {
+				const { stroke } = style._getPaint();
+				if (stroke) width = max$7(width, stroke.width);
 			}
 			return width;
 		}
@@ -24475,6 +25508,85 @@ var paper = (function() {
 				return range;
 			});
 		}
+		/**
+		* Creates the outlines of the text's letters as paths, a compound path for
+		* each run of its lines in the run's style, in a group with the text's
+		* attributes. The letters' outlines are known for text in the fonts that
+		* fontkit shapes, see `paper/fontkit`, so all its runs need to be set in
+		* them, and none can mix directions, such as Hebrew with numbers.
+		*
+		* @param insert specifies whether the group should be inserted into the
+		*     scene graph, above the text item, `settings.insertItems` by default
+		* @return the group of the outlines
+		*/
+		createOutlines(insert) {
+			if (!this._isOutlined()) throw new Error("Unable to create outlines of text that fontkit does not shape, see paper/fontkit.");
+			const group = new Group({ insert: false });
+			group.copyAttributes(this);
+			const paths = this._getOutlines().filter(({ style, fillOnly }) => !fillOnly || style._getPaint().fill).map(createOutlinePath);
+			const inverse = this._matrix.inverted();
+			if (inverse) for (const path of paths) path._style._transformColors(inverse);
+			group.addChildren(paths);
+			if (insert ?? getScope().settings.insertItems) group.insertAbove(this);
+			return group;
+		}
+		_isOutlined() {
+			return this._getLayout().every((line) => line.pieces.every((piece) => piece.shaping));
+		}
+		_getOutlines() {
+			if (!this._outlines) {
+				const story = this._story;
+				const outlines = [];
+				let paragraph = null;
+				for (const line of this._getLayout()) {
+					if (!paragraph || line.start > paragraph.end) paragraph = story._getParagraph(line.start);
+					const { direction } = paragraph.style;
+					for (const piece of line.pieces) {
+						const { shaping, style } = piece;
+						if (!shaping) continue;
+						const { typeface, size, spacing } = shaping;
+						const matrix = new Matrix().translate(piece.x, line.y + piece.y).rotate(piece.rotation);
+						if (style.underline || style.strikethrough) {
+							const bars = [];
+							const addBar = (y) => {
+								bars.push({
+									outline: barOutline,
+									matrix: matrix.clone().translate(piece.dx, y).scale(piece.width, size / thicknessDivisor)
+								});
+							};
+							if (style.underline) addBar(size / underlineDivisor);
+							if (style.strikethrough) addBar(-size * strikethroughRise);
+							outlines.push({
+								style,
+								glyphs: bars,
+								fillOnly: true
+							});
+						}
+						matrix.scale(piece.scale.x, piece.scale.y);
+						const unit = size / typeface.font.unitsPerEm;
+						const { glyphs, positions } = typeface.getRun(piece.content, direction);
+						const letters = [];
+						let x = piece.dx / piece.scale.x;
+						for (let i = 0; i < glyphs.length; i++) {
+							const { xAdvance, xOffset, yOffset } = positions[i];
+							const outline = typeface.getOutline(glyphs[i].id);
+							if (outline.length) letters.push({
+								outline,
+								matrix: matrix.clone().translate(x + xOffset * unit, -yOffset * unit).scale(unit, -unit)
+							});
+							x += xAdvance * unit + spacing;
+						}
+						if (letters.length) outlines.push({
+							style,
+							glyphs: letters,
+							fillOnly: false
+						});
+					}
+				}
+				this._outlines = outlines;
+			}
+			return this._outlines;
+		}
 		_drawGeometry(ctx, matrix) {
 			drawRectangle(ctx, this.internalBounds, matrix);
 		}
@@ -24493,9 +25605,11 @@ var paper = (function() {
 					}
 					for (const piece of line.pieces) {
 						const { style, size } = piece;
-						const hasFill = style.hasFill();
-						const hasStroke = style.hasStroke();
-						const isStrokeFirst = hasStroke && style.paintOrder === "stroke";
+						if (param.skipOutlined && piece.shaping) continue;
+						const { fill, stroke, paintOrder } = style._getPaint();
+						const hasFill = !!fill;
+						const hasStroke = !!stroke;
+						const isStrokeFirst = hasStroke && paintOrder === "stroke";
 						let x = piece.dx;
 						ctx.save();
 						setStyles(this, ctx, param, null, style);
@@ -24609,7 +25723,7 @@ var paper = (function() {
 		}
 		_setLayoutField(key, value) {
 			this[key] = value;
-			this._changed(Change.GEOMETRY);
+			this._changed(ChangeFlag.GEOMETRY);
 		}
 		static {
 			registerClasses$1({ TextItem: this });
@@ -24623,6 +25737,7 @@ var paper = (function() {
 				},
 				_prioritize: [
 					"applyMatrix",
+					"point",
 					"content",
 					"runs"
 				],
@@ -24640,6 +25755,18 @@ var paper = (function() {
 			textPath: null,
 			...fields
 		};
+	}
+	function createOutlinePath({ style, glyphs, fillOnly }) {
+		const path = createPathItem({
+			paths: glyphs.flatMap(({ outline, matrix }) => outline.map(({ segments, closed }) => ({
+				segments: transformSegments(segments, matrix),
+				closed
+			}))),
+			fillRule: "nonzero"
+		});
+		path.style = style;
+		if (fillOnly) path.strokeColor = null;
+		return path;
 	}
 
 //#endregion
@@ -24665,7 +25792,7 @@ var paper = (function() {
 		}, null);
 	}
 	function measure(view, font, callback, fallback) {
-		const ctx = view._context ?? getContext({
+		const ctx = view.context ?? getContext({
 			width: 1,
 			height: 1
 		});
@@ -24674,14 +25801,14 @@ var paper = (function() {
 			ctx.font = font;
 			const result = callback(ctx);
 			ctx.restore();
-			if (ctx !== view._context) releaseCanvas(ctx);
+			if (ctx !== view.context) releaseCanvas(ctx);
 			return result;
 		} else return fallback;
 	}
 
 //#endregion
 //#region src/text/layout.ts
-	const { min: min$7, max: max$7 } = Math;
+	const { min: min$6, max: max$6 } = Math;
 	function measureLine(item, start, end, direction, { byLetter } = {}) {
 		const { view } = item;
 		const story = item._story;
@@ -24698,17 +25825,24 @@ var paper = (function() {
 		let groupWidth = 0;
 		let previous = null;
 		function advance(piece, text) {
-			if (!(previous?.font === piece.font && previous.tracking === piece.tracking && previous.scale.equals(piece.scale) && previous.y === piece.y)) {
+			if (!(previous?.font === piece.font && !previous.shaping === !piece.shaping && previous.tracking === piece.tracking && previous.scale.equals(piece.scale) && previous.y === piece.y)) {
 				group = "";
 				groupWidth = 0;
 			}
 			const before = groupWidth;
 			group += text;
-			groupWidth = getTextWidth(view, piece.font, group, piece.tracking, direction) * piece.scale.x;
+			groupWidth = getWidth(piece, group) * piece.scale.x;
 			return groupWidth - before;
 		}
+		function getWidth({ shaping, font, tracking }, text) {
+			if (shaping) {
+				const { typeface, size, spacing } = shaping;
+				const run = typeface.getRun(text, direction);
+				return run.advanceWidth * size / typeface.font.unitsPerEm + spacing * run.glyphs.length;
+			} else return getTextWidth(view, font, text, tracking, direction);
+		}
 		function add(piece, text, from, to, extra) {
-			const shown = piece.isUppercase ? text.toUpperCase() : text;
+			const shown = formatPieceText(text, piece.isUppercase);
 			const width = advance(piece, shown) + extra;
 			pieces.push(previous = {
 				...piece,
@@ -24724,11 +25858,13 @@ var paper = (function() {
 		let pos = 0;
 		for (const run of runs) {
 			const next = pos + run.length;
-			const from = max$7(pos, start);
-			const to = min$7(next, end);
+			const from = max$6(pos, start);
+			const to = min$6(next, end);
 			if (from < to || start === end && from === to && !lineHeight) {
 				const { style } = run;
 				const piece = getTextSetting(item, style);
+				const text = content.slice(from, to);
+				if (!piece.shaping?.typeface.canShape(text, direction)) piece.shaping = null;
 				const kerning = style.letterKerning;
 				if (byLetter || kerning != null || piece.rotation) {
 					letters ??= story._getLetters();
@@ -24739,10 +25875,10 @@ var paper = (function() {
 							add(piece, letter.content, letter._start, letter._end, (kerning || 0) / 1e3 * piece.size);
 						}
 					}
-				} else add(piece, content.slice(from, to), from, to, 0);
-				lineHeight = max$7(lineHeight, piece.lineHeight);
-				ascent = max$7(ascent, piece.ascent - piece.y);
-				descent = max$7(descent, piece.descent + piece.y);
+				} else add(piece, text, from, to, 0);
+				lineHeight = max$6(lineHeight, piece.lineHeight);
+				ascent = max$6(ascent, piece.ascent - piece.y);
+				descent = max$6(descent, piece.descent + piece.y);
 			}
 			pos = next;
 		}
@@ -24764,15 +25900,23 @@ var paper = (function() {
 		const size = style._getFontSize();
 		const font = style._getCanvasFont(size);
 		const position = style.baselinePosition;
-		const scale = Point.coerce(style.letterScaling);
+		const scale = Point.coerce(style._getOwn("letterScaling"));
+		const typeface = findFeature("fontkit")?.findTypeface(style);
+		const letterSize = size * baselinePositions[position].size;
+		const shaping = typeface ? {
+			typeface,
+			size: letterSize,
+			spacing: style.letterTracking / 1e3 * letterSize
+		} : null;
 		const cache = item._fontMetrics ??= {};
-		const metrics = cache[font] ??= getFontMetrics(item.view, font) ?? {
+		const metrics = cache[font] ??= typeface?.getMetrics(letterSize) ?? getFontMetrics(item.view, font) ?? {
 			ascent: fallbackAscent * size,
 			descent: fallbackDescent * size
 		};
 		return {
 			style,
 			font,
+			shaping,
 			tracking: style._getCanvasLetterSpacing(),
 			size,
 			ascent: metrics.ascent * scale.y,
@@ -24807,9 +25951,10 @@ var paper = (function() {
 	function justifyLine(item, line, width, direction) {
 		const { pieces } = line;
 		const content = item._story._content;
-		const spaces = content.slice(line.start, line.end).match(/\s+/g)?.length ?? 0;
+		const trimmedEnd = line.start + content.slice(line.start, line.end).trimEnd().length;
+		const spaces = content.slice(line.start, trimmedEnd).match(/\s+/g)?.length ?? 0;
 		if (spaces && width > line.width) {
-			const extra = (width - line.width) / spaces;
+			const extra = (width - (trimmedEnd < line.end ? measureLine(item, line.start, trimmedEnd, direction).width : line.width)) / spaces;
 			let moved = 0;
 			const result = [];
 			for (const piece of pieces) {
@@ -24826,7 +25971,7 @@ var paper = (function() {
 						if (from === line.start || /\S/.test(content[from - 1])) moved += extra;
 					} else result.push({
 						...piece,
-						content: piece.isUppercase ? part.toUpperCase() : part,
+						content: formatPieceText(part, piece.isUppercase),
 						start: from,
 						end: from + part.length,
 						x: x + moved,
@@ -24839,6 +25984,9 @@ var paper = (function() {
 			line.pieces = result;
 			line.width = width;
 		}
+	}
+	function formatPieceText(text, isUppercase) {
+		return (isUppercase ? text.toUpperCase() : text).replace(/\u00ad/g, "");
 	}
 	function mirrorPieces(pieces, width) {
 		for (const piece of pieces) piece.x = width - piece.x - piece.width;
@@ -24861,7 +26009,7 @@ var paper = (function() {
 
 //#endregion
 //#region src/text/areaLayout.ts
-	const { abs: abs$4, min: min$6, max: max$6 } = Math;
+	const { abs: abs$3, min: min$5, max: max$5 } = Math;
 	const balancePrecision = .5;
 	const alignPrecision = .01;
 	function layOutArea(areaText) {
@@ -24892,32 +26040,50 @@ var paper = (function() {
 			const paragraph = story._getParagraph(pos);
 			const { style } = paragraph;
 			const wordEnds = getWordEnds(paragraph);
-			let space = pos === paragraph.start && y !== null ? max$6(state.spaceAfter, style.spaceBefore) : 0;
+			let space = pos === paragraph.start && y !== null ? max$5(state.spaceAfter, style.spaceBefore) : 0;
 			const result = [];
 			let isComplete = false;
 			while (regions[region]) {
 				const bounds = regions[region];
-				const next = measureLine(areaText, pos, min$6(pos + 1, paragraph.end), style.direction);
-				const baseline = y === null ? bounds.top + offsets[region] + next.ascent : y + next.lineHeight + space;
-				if (!next.lineHeight || next.lineHeight < 0) break;
-				if (baseline + next.descent > bounds.bottom) {
+				const metrics = measureLine(areaText, pos, min$5(pos + 1, paragraph.end), style.direction);
+				if (!metrics.lineHeight || metrics.lineHeight < 0) break;
+				const rowPos = pos;
+				const rowLines = result.length;
+				let baseline;
+				for (;;) {
+					baseline = y === null ? bounds.top + offsets[region] + metrics.ascent : y + metrics.lineHeight + space;
+					if (baseline + metrics.descent > bounds.bottom) break;
+					const spans = getSpans(areaText, bounds, baseline, metrics, wraps, rectBounds);
+					if (style.direction === "rtl") spans.reverse();
+					let hasGrown = false;
+					for (let s = 0; s < spans.length; s++) {
+						if (isComplete) break;
+						const span = spans[s];
+						const line = breakLine(areaText, pos, paragraph, wordEnds, span, getCut?.(result.length) ?? 0, { canForce: span[1] - span[0] >= bounds.width - GEOMETRIC_EPSILON });
+						if (line) {
+							if (line.ascent > metrics.ascent || line.descent > metrics.descent || line.lineHeight > metrics.lineHeight) {
+								metrics.ascent = max$5(metrics.ascent, line.ascent);
+								metrics.descent = max$5(metrics.descent, line.descent);
+								metrics.lineHeight = max$5(metrics.lineHeight, line.lineHeight);
+								hasGrown = true;
+								break;
+							}
+							line.y = baseline;
+							line.region = region;
+							result.push(line);
+							pos = line.end;
+							isComplete = pos === paragraph.end;
+						}
+					}
+					if (!hasGrown) break;
+					pos = rowPos;
+					result.length = rowLines;
+					isComplete = false;
+				}
+				if (baseline + metrics.descent > bounds.bottom) {
 					region++;
 					y = null;
 					continue;
-				}
-				const spans = getSpans(areaText, bounds, baseline, next, wraps, rectBounds);
-				if (style.direction === "rtl") spans.reverse();
-				for (let s = 0; s < spans.length; s++) {
-					if (isComplete) break;
-					const span = spans[s];
-					const line = breakLine(areaText, pos, paragraph, wordEnds, span, getCut?.(result.length) ?? 0, { canForce: span[1] - span[0] >= bounds.width - GEOMETRIC_EPSILON });
-					if (line) {
-						line.y = baseline;
-						line.region = region;
-						result.push(line);
-						pos = line.end;
-						isComplete = pos === paragraph.end;
-					}
 				}
 				y = baseline;
 				space = 0;
@@ -24938,7 +26104,7 @@ var paper = (function() {
 		const keeps = (attempt, count) => attempt.isComplete && attempt.lines.length === count;
 		const balance = (count, from) => {
 			const cutFrom = (cut) => (index) => index >= from ? cut : 0;
-			const widest = regions.reduce((width, bounds) => max$6(width, bounds.width), 0);
+			const widest = regions.reduce((width, bounds) => max$5(width, bounds.width), 0);
 			const [cut] = bisect(0, widest, balancePrecision, (cut) => !keeps(lay(cutFrom(cut)), count));
 			return cut > 0 && lay(cutFrom(cut));
 		};
@@ -24958,7 +26124,7 @@ var paper = (function() {
 				const wrap = result.paragraph.lineWrap;
 				if (result.isComplete && count > 1) {
 					if (wrap === "balance") result = balance(count, 0) || result;
-					else if (wrap === "paragraph" && lines.at(-1).width < lines.at(-2).width / 3) result = balance(count, max$6(0, count - 4)) || result;
+					else if (wrap === "paragraph" && lines.at(-1).width < lines.at(-2).width / 3) result = balance(count, max$5(0, count - 4)) || result;
 				}
 				layout.push(...result.lines);
 				state = result.state;
@@ -24989,7 +26155,7 @@ var paper = (function() {
 					return moved?.line.end === end ? moved.free - (align === "center" ? offset : 0) : null;
 				};
 				const excess = getExcess(align === "center" ? last.free / 2 : last.free);
-				if (excess === null || abs$4(excess) > alignPrecision) offsets[r] = bisect(0, last.free, alignPrecision, (offset) => {
+				if (excess === null || abs$3(excess) > alignPrecision) offsets[r] = bisect(0, last.free, alignPrecision, (offset) => {
 					const excess = getExcess(offset);
 					return excess === null || excess < 0;
 				})[0];
@@ -25005,8 +26171,8 @@ var paper = (function() {
 		if (path) {
 			const bounds = path.bounds.expand(-2 * areaText._inset);
 			const gutter = areaText._gutter;
-			const rows = max$6(1, areaText._rows);
-			const columns = max$6(1, areaText._columns);
+			const rows = max$5(1, areaText._rows);
+			const columns = max$5(1, areaText._columns);
 			const width = (bounds.width - gutter * (columns - 1)) / columns;
 			const height = (bounds.height - gutter * (rows - 1)) / rows;
 			for (let row = 0; row < rows; row++) for (let column = 0; column < columns; column++) regions.push(new Rectangle(bounds.x + column * (width + gutter), bounds.y + row * (height + gutter), width, height));
@@ -25029,8 +26195,8 @@ var paper = (function() {
 		const bottom = baseline + line.descent;
 		if (rectBounds) {
 			if (top < rectBounds.top - 1e-7 || bottom > rectBounds.bottom + 1e-7) return [];
-			const left = max$6(region.left, rectBounds.left);
-			const right = min$6(region.right, rectBounds.right);
+			const left = max$5(region.left, rectBounds.left);
+			const right = min$5(region.right, rectBounds.right);
 			return right > left ? [[left, right]] : [];
 		}
 		const middle = (top + bottom) / 2;
@@ -25039,7 +26205,7 @@ var paper = (function() {
 			const result = [];
 			for (const stretch of all) {
 				const last = result.at(-1);
-				if (last && stretch[0] <= last[1]) last[1] = max$6(last[1], stretch[1]);
+				if (last && stretch[0] <= last[1]) last[1] = max$5(last[1], stretch[1]);
 				else result.push([...stretch]);
 			}
 			return result;
@@ -25047,8 +26213,8 @@ var paper = (function() {
 		const intersect = (stretches1, stretches2) => {
 			const result = [];
 			for (const [left1, right1] of stretches1) for (const [left2, right2] of stretches2) {
-				const left = max$6(left1, left2);
-				const right = min$6(right1, right2);
+				const left = max$5(left1, left2);
+				const right = min$5(right1, right2);
 				if (right > left) result.push([left, right]);
 			}
 			return result;
@@ -25168,7 +26334,7 @@ var paper = (function() {
 			low = high;
 			high = 2 * high + 1;
 		}
-		high = min$6(high, count);
+		high = min$5(high, count);
 		while (high - low > 1) {
 			const middle = low + high >> 1;
 			if (fits(middle)) low = middle;
@@ -25240,7 +26406,7 @@ var paper = (function() {
 
 //#endregion
 //#region src/text/PointText.ts
-	const { max: max$5 } = Math;
+	const { max: max$4 } = Math;
 	/**
 	* A PointText item represents a piece of typography in your Paper.js project
 	* which starts from a certain point and extends by the amount of characters
@@ -25271,7 +26437,7 @@ var paper = (function() {
 			for (const [i, range] of paragraphs.entries()) {
 				const paragraph = story._getParagraph(range._start).style;
 				const line = measureLine(this, range._start, range._end, paragraph.direction);
-				if (i > 0) y += line.lineHeight + max$5(spaceAfter, paragraph.spaceBefore);
+				if (i > 0) y += line.lineHeight + max$4(spaceAfter, paragraph.spaceBefore);
 				spaceAfter = paragraph.spaceAfter;
 				line.y = y;
 				const room = getIndentRoom(paragraph, 0, 0, { isFirst: true });
@@ -25329,7 +26495,7 @@ var paper = (function() {
 			return layOutPath(this);
 		}
 		_getBounds(matrix, options) {
-			const { pieces } = this._getLayout()[0];
+			const pieces = this._getLayout()[0]?.pieces ?? [];
 			const strokeWidth = this._getStrokeWidth(options);
 			let bounds = new Rectangle();
 			for (const [i, piece] of pieces.entries()) {
@@ -25544,7 +26710,7 @@ var paper = (function() {
 
 //#endregion
 //#region src/text/TextStory.ts
-	const { min: min$5, max: max$4 } = Math;
+	const { min: min$4, max: max$3 } = Math;
 	const lineBreak$1 = /\r\n|\n|\r/;
 	const paragraphKeys = /* @__PURE__ */ new Set([
 		"justification",
@@ -25632,6 +26798,7 @@ var paper = (function() {
 			return null;
 		}
 		_changed(flags) {
+			if (flags & ChangeFlag.PAINT) for (const run of this._runs) run.style._paint = void 0;
 			for (const item of this._items) item._changed(flags);
 		}
 		/**
@@ -25706,7 +26873,7 @@ var paper = (function() {
 			const inserted = Array.from({ length: added }, () => Style._create(style, this));
 			paragraphs.splice(first + 1, removed, ...inserted);
 			this._content = old.slice(0, from) + text + old.slice(to);
-			this._changed(Change.CONTENT);
+			this._changed(ChangeFlag.CONTENT | ChangeFlag.GEOMETRY);
 		}
 		_getParagraph(pos) {
 			const content = this._content;
@@ -25749,10 +26916,10 @@ var paper = (function() {
 			else if (paragraphKeys.has(key)) {
 				const content = this._content;
 				const first = this.#countBreaks(content.slice(0, start));
-				const last = this.#countBreaks(content.slice(0, max$4(start, end - 1)));
+				const last = this.#countBreaks(content.slice(0, max$3(start, end - 1)));
 				return this._paragraphs.slice(first, last + 1);
 			} else {
-				const from = start < end ? start : max$4(0, start - 1);
+				const from = start < end ? start : max$3(0, start - 1);
 				const to = start < end ? end : from + 1;
 				const styles = [];
 				let pos = 0;
@@ -25808,7 +26975,7 @@ var paper = (function() {
 				length: 0,
 				style: Style._create(null, this)
 			});
-			this._changed(Change.CONTENT);
+			this._changed(ChangeFlag.CONTENT | ChangeFlag.GEOMETRY);
 		}
 		_getRuns() {
 			const runs = this._runs;
@@ -25846,7 +27013,7 @@ var paper = (function() {
 		}
 		set paragraphs(paragraphs) {
 			const styles = this._paragraphs;
-			for (let i = 0, l = min$5(paragraphs.length, styles.length); i < l; i++) {
+			for (let i = 0, l = min$4(paragraphs.length, styles.length); i < l; i++) {
 				const paragraph = paragraphs[i];
 				const style = styles[i];
 				for (const key of paragraphKeys) {
@@ -25896,7 +27063,7 @@ var paper = (function() {
 
 //#endregion
 //#region src/text/TextRange.ts
-	const { min: min$4, max: max$3 } = Math;
+	const { min: min$3, max: max$2 } = Math;
 	/**
 	* A part of a {@link TextStory}'s content, from its {@link #start} to its
 	* {@link #end}, whose style is that of its letters and paragraphs: read, a
@@ -26036,7 +27203,7 @@ var paper = (function() {
 		#getWithin(ranges) {
 			const start = this._start;
 			const end = this._end;
-			return ranges.filter((range) => range._start < end && range._end > start || range._start === range._end && range._start >= start && range._start <= end).map((range) => new TextRange(this._story, max$3(range._start, start), min$4(range._end, end)));
+			return ranges.filter((range) => range._start < end && range._end > start || range._start === range._end && range._start >= start && range._start <= end).map((range) => new TextRange(this._story, max$2(range._start, start), min$3(range._end, end)));
 		}
 		static {
 			registerClasses$1({ TextRange: this });
@@ -26046,10 +27213,7 @@ var paper = (function() {
 
 //#endregion
 //#region src/view/View.ts
-	const { abs: abs$3, min: min$3, max: max$2, floor: floor$1, ceil: ceil$1, sqrt: sqrt$1 } = Math;
-	const maxTrackedChanges = 250;
-	const minCoveredArea = .75;
-	const maxUpdateAreas = 32;
+	const { abs: abs$2, min: min$2, max: max$1 } = Math;
 	/**
 	* The View object wraps an HTML element and handles drawing and user
 	* interaction through mouse and keyboard for it. It offers means to scroll the
@@ -26075,7 +27239,7 @@ var paper = (function() {
 	var View = class View extends Emitter {
 		_project;
 		_element;
-		_context;
+		_renderer = null;
 		_pixelRatio;
 		_viewSize;
 		_matrix;
@@ -26084,12 +27248,7 @@ var paper = (function() {
 		_needsOverlay = false;
 		_requested = false;
 		_partialUpdate = true;
-		_updateAll = true;
-		_updateAreas = [];
-		_updateItems = /* @__PURE__ */ new Set();
-		_drawnMatrix = null;
 		_fastZoom = false;
-		_kept = null;
 		_hasInput = false;
 		_input = new ViewInput(this);
 		#scope;
@@ -26102,12 +27261,13 @@ var paper = (function() {
 		#time = 0;
 		#count = 0;
 		#last = 0;
-		constructor(project, element) {
+		constructor(project, element, factory) {
 			super();
+			this._renderer = factory?.create(this, element) ?? null;
 			const window = getWindow();
+			const canvas = this._renderer?.element;
 			let size;
-			if (window && element) {
-				const canvas = element;
+			if (window && canvas) {
 				const getSizeAttribute = (name) => canvas[name] || parseInt(canvas.getAttribute(name) ?? "", 10);
 				const getCanvasSize = () => {
 					const size = new Size(canvas.offsetWidth, canvas.offsetHeight);
@@ -26139,12 +27299,10 @@ var paper = (function() {
 					getDocument().body.appendChild(stats);
 				}
 				this._element = canvas;
-				this._context = canvas.getContext("2d");
 				this._pixelRatio = isOff("hidpi") ? 1 : window.devicePixelRatio || 1;
 			} else {
 				size = new Size(element);
 				this._element = null;
-				this._context = null;
 				this._pixelRatio = 1;
 			}
 			this._project = project;
@@ -26155,12 +27313,43 @@ var paper = (function() {
 			this._matrix = new Matrix();
 			this._matrix._owner = this;
 			this._autoUpdate = hasDisplay();
+			this._needsUpdate = !!this._renderer;
+		}
+		/**
+		* The 2D rendering context of the view's canvas, or `null` for renderers
+		* that don't draw with one, such as WebGPU.
+		*/
+		get context() {
+			return this._renderer?.context ?? null;
+		}
+		/**
+		* The name of the view's renderer, e.g. `'canvas'` or `'webgpu'`,
+		* or `null` for views without one, as in workers.
+		*/
+		get renderer() {
+			return this._renderer?.name ?? null;
+		}
+		_setRenderer(factory) {
+			const element = this._element;
+			const canvas = element?.cloneNode(false);
+			this._renderer?.remove();
+			removeView(this);
+			this._renderer = factory.create(this, canvas ?? this._viewSize);
+			if (element && canvas) {
+				element.replaceWith(canvas);
+				this._element = canvas;
+			}
+			addView(this);
+			this._setElementSize(this._viewSize.width, this._viewSize.height);
+			this._changed();
 		}
 		/**
 		* Removes this view from the project and frees the associated element.
 		*/
 		remove() {
 			if (!this._project) return false;
+			this._renderer?.remove();
+			this._renderer = null;
 			removeView(this);
 			const project = this._project;
 			if (project._view === this) project._view = null;
@@ -26218,84 +27407,15 @@ var paper = (function() {
 		}
 		set fastZoom(fastZoom) {
 			this._fastZoom = fastZoom;
-			if (!fastZoom && this._kept) {
-				this._needsUpdate = true;
-				if (!this._requested && this._autoUpdate) this.requestUpdate();
-			}
+			this._renderer?.onFastZoomChange?.(fastZoom);
 		}
-		_invalidate(item) {
-			const items = this._updateItems;
-			const isTracked = items.size <= maxTrackedChanges;
-			if (!isTracked || this._kept) this._updateAll = true;
-			if (this._updateAll) {
-				item._drawnBounds = null;
-				if (isTracked) items.add(item);
-			} else {
-				let owner = item._clipMask && item._parent || item;
-				for (let parent = owner._parent; parent; parent = parent._parent) if (parent._effects?.length) owner = parent;
-				const bounds = owner._drawnBounds;
-				if (bounds) this._updateAreas.push(bounds);
-				item._drawnBounds = owner._drawnBounds = null;
-				items.add(owner);
-			}
+		_invalidate(item, flags) {
+			this._renderer?.invalidate(item, flags);
+			this.#requestUpdate();
 		}
-		_getPadding(matrix) {
-			const [a, b, c, d] = matrix._values;
-			const { handleSize } = this._project._scope.settings;
-			return (handleSize + 2) / sqrt$1(abs$3(a * d - b * c));
-		}
-		_takeUpdate(force) {
-			const project = this._project;
-			const matrix = this._matrix;
-			const [a, b, c, d] = matrix._values;
-			let isAll = this._updateAll || force || !this._partialUpdate;
-			const hosting = project._hosting;
-			const isPlain = !!hosting && !hosting.shouldDrawItems || project._hasDrawHandlers() || this._updateItems.size > maxTrackedChanges && project._children.every((layer) => {
-				const bounds = layer._drawnBounds;
-				const view = this.bounds;
-				return bounds ? (view.intersects(bounds) ? view.intersect(bounds).area : 0) >= bounds.area * minCoveredArea : !layer._visible;
-			});
-			let update;
-			if (!isPlain) {
-				const padding = this._getPadding(matrix);
-				let clips;
-				const drawn = this._drawnMatrix;
-				const uncovered = isAll || !drawn ? null : matrix.equals(drawn) ? [] : this._movePicture(matrix, drawn);
-				isAll = !uncovered;
-				if (uncovered) {
-					const areas = this._updateAreas;
-					for (const item of this._updateItems) if (item._visible && item._project === project && item.isInserted()) areas.push(getDrawnBounds(item, item._parent?._getGlobalMatrix() ?? new Matrix(), padding));
-					const ratio = this._pixelRatio;
-					const { width, height } = this._viewSize;
-					clips = [];
-					for (const area of areas) {
-						const { left, top, right, bottom } = matrix._transformBounds(area);
-						const x1 = max$2((floor$1(left * ratio) - 1) / ratio, 0);
-						const y1 = max$2((floor$1(top * ratio) - 1) / ratio, 0);
-						const x2 = min$3((ceil$1(right * ratio) + 1) / ratio, width);
-						const y2 = min$3((ceil$1(bottom * ratio) + 1) / ratio, height);
-						if (x2 > x1 && y2 > y1) addClip(clips, new Rectangle(x1, y1, x2 - x1, y2 - y1));
-					}
-					clips.push(...uncovered);
-					clips = clips.flatMap((clip) => splitClip(clip, ratio));
-				}
-				const values = drawn?._values;
-				const inverse = clips && matrix.inverted();
-				update = {
-					areas: clips ? clips.map((clip) => inverse._transformBounds(clip)) : [this.bounds],
-					clips,
-					padding,
-					isMoved: !(values && a === values[0] && b === values[1] && c === values[2] && d === values[3])
-				};
-			}
-			this._drawnMatrix = isPlain ? null : matrix.clone();
-			this._updateAll = isPlain;
-			this._updateAreas = [];
-			this._updateItems.clear();
-			return update;
-		}
-		_movePicture(matrix, drawn) {
-			return null;
+		#requestUpdate() {
+			this._needsUpdate = true;
+			if (!this._requested && this._autoUpdate) this.requestUpdate();
 		}
 		/**
 		* Updates the view if there are changes. Note that when using built-in
@@ -26308,7 +27428,7 @@ var paper = (function() {
 		* @return {@true if the view was updated}
 		*/
 		update(force) {
-			return false;
+			return this._renderer?.update(this._project, force) ?? false;
 		}
 		/**
 		* Requests an update of the view if there are changes through the browser's
@@ -26383,7 +27503,7 @@ var paper = (function() {
 			this._changed();
 		}
 		_changed() {
-			this._project?._changed(Change.VIEW);
+			this.#requestUpdate();
 			this.#bounds = this.#decomposed = void 0;
 		}
 		/**
@@ -26435,7 +27555,6 @@ var paper = (function() {
 			if (!delta.isZero()) {
 				this._setElementSize(viewSize.width, viewSize.height);
 				this._viewSize.set(viewSize);
-				this._updateAll = true;
 				this._changed();
 				this.emit("resize", {
 					size: viewSize,
@@ -26445,10 +27564,13 @@ var paper = (function() {
 			}
 		}
 		_setElementSize(width, height) {
+			this._renderer?.resize(width, height, this._pixelRatio);
 			const element = this._element;
-			if (element) {
-				if (element.width !== width) element.width = width;
-				if (element.height !== height) element.height = height;
+			if (element && !hasPaperAttribute(element, "resize")) {
+				const { style } = element;
+				const insets = getStyles(element).boxSizing === "border-box" ? getInsets(element).total : new Size();
+				style.width = `${width + insets.width}px`;
+				style.height = `${height + insets.height}px`;
 			}
 		}
 		/**
@@ -26520,14 +27642,14 @@ var paper = (function() {
 		*/
 		get zoom() {
 			const { scaling } = this.#decompose();
-			return (abs$3(scaling.x) + abs$3(scaling.y)) / 2;
+			return (abs$2(scaling.x) + abs$2(scaling.y)) / 2;
 		}
 		set zoom(zoom) {
 			if (zoom > 0 && zoom < Infinity) {
 				const matrix = this._matrix;
 				const [a, b, c, d] = matrix._values;
 				const { center } = this;
-				if (b === 0 && c === 0 && abs$3(a) === abs$3(d)) {
+				if (b === 0 && c === 0 && abs$2(a) === abs$2(d)) {
 					const { x, y } = matrix._transformPoint(center);
 					const sx = a > 0 ? zoom : -zoom;
 					const sy = d > 0 ? zoom : -zoom;
@@ -26638,7 +27760,7 @@ var paper = (function() {
 			const ratios = [size.width / bounds.width * scaleX, size.height / bounds.height * scaleY].filter((ratio) => ratio > 0 && isFinite(ratio));
 			this.center = rect.center;
 			if (ratios.length) {
-				const amount = fit === "cover" ? max$2(...ratios) : min$3(...ratios);
+				const amount = fit === "cover" ? max$1(...ratios) : min$2(...ratios);
 				matrix.prepend(new Matrix().scale(new Point(amount / scaleX, amount / scaleY), size.divide(2)));
 			}
 		}
@@ -26743,14 +27865,18 @@ var paper = (function() {
 			return event.defaultPrevented;
 		}
 		static _canvasView;
-		static create(project, element) {
+		static create(project, element, options) {
 			const document = getDocument();
 			let canvas = element;
 			if (document && typeof element === "string") {
 				canvas = document.getElementById(element);
 				if (!canvas) throw new Error(`Unable to find canvas with id '${element}'.`);
 			}
-			return new (getWindow() ? View._canvasView ?? CanvasView : View)(project, canvas);
+			const window = getWindow();
+			const renderer = options?.renderer ?? (window && canvas instanceof window.HTMLCanvasElement ? getPaperAttribute(canvas, "renderer") : null);
+			const factory = window || renderer ? resolveRendererFactory(renderer) : null;
+			if (factory?.name === "canvas") return new (View._canvasView ?? (findFeature("canvasRenderer")).CanvasView)(project, canvas);
+			else return new View(project, canvas, factory);
 		}
 		/**
 		* Loops through all views and sets the focus on the first
@@ -26787,32 +27913,6 @@ var paper = (function() {
 			});
 		}
 	};
-	function splitClip(clip, pixelRatio) {
-		const { x, y, width, height } = clip;
-		const size = floor$1(maxPageSize - 6 * pixelRatio) / pixelRatio;
-		const pieces = [];
-		for (let top = 0; top < height; top += size) for (let left = 0; left < width; left += size) pieces.push(new Rectangle(x + left, y + top, min$3(size, width - left), min$3(size, height - top)));
-		return pieces;
-	}
-	function addClip(clips, clip) {
-		for (let i = clips.length - 1; i >= 0; i--) if (clip.intersects(clips[i])) {
-			clip = clip.unite(clips.splice(i, 1)[0]);
-			i = clips.length;
-		}
-		if (clips.length < maxUpdateAreas) clips.push(clip);
-		else {
-			let nearest = 0;
-			let least = Infinity;
-			clips.forEach((other, index) => {
-				const growth = clip.unite(other).area - other.area;
-				if (growth < least) {
-					least = growth;
-					nearest = index;
-				}
-			});
-			addClip(clips, clip.unite(clips.splice(nearest, 1)[0]));
-		}
-	}
 
 //#endregion
 //#region src/view/input.ts
@@ -27108,373 +28208,17 @@ var paper = (function() {
 
 //#endregion
 //#region src/view/CanvasView.ts
-	const { abs: abs$2, ceil, floor, max: max$1, min: min$2, round } = Math;
-	const shiftEpsilon = 1e-6;
-	const sliceTime = 5;
-	const sliceCount = 32;
-	const maxAhead = .125;
-	/**
+/**
+	* A {@link View} backed by the Canvas 2D renderer.
+	*
 	* @private
 	*/
 	var CanvasView = class extends View {
-		_overlay = null;
 		static {
 			registerClasses$1({ CanvasView: this });
 		}
 		constructor(project, canvas) {
-			let element;
-			if (canvas instanceof getWindow().HTMLCanvasElement) element = canvas;
-			else {
-				const size = Size.from(canvas);
-				if (size.isZero()) throw new Error(`Unable to create a CanvasView from '${canvas}'.`);
-				element = getCanvas(size);
-			}
-			element.getContext("2d").save();
-			super(project, element);
-			this._needsUpdate = true;
-		}
-		remove() {
-			this._context.restore();
-			this.#dropOverview();
-			this.#releaseKept();
-			this.#spares.splice(0).forEach(releaseCanvas);
-			this._overlay?.remove();
-			this._overlay = null;
-			return super.remove();
-		}
-		_setElementSize(width, height) {
-			const pixelRatio = this._pixelRatio;
-			const element = this._element;
-			super._setElementSize(width * pixelRatio, height * pixelRatio);
-			if (!hasPaperAttribute(element, "resize")) {
-				const { style } = element;
-				const insets = getStyles(element).boxSizing === "border-box" ? getInsets(element).total : new Size();
-				style.width = `${width + insets.width}px`;
-				style.height = `${height + insets.height}px`;
-			}
-			if (pixelRatio !== 1) {
-				const ctx = this._context;
-				ctx.restore();
-				ctx.save();
-				ctx.scale(pixelRatio, pixelRatio);
-			}
-		}
-		get context() {
-			return this._context;
-		}
-		/**
-		* Updates the view if there are changes. Note that when using built-in
-		* event handlers for interaction, animation and load events, this method is
-		* invoked for you automatically at the end.
-		*
-		* @param [force=false] whether to redraw the view even if nothing
-		* has changed, e.g. after a web font used by text items has finished
-		* loading, also in buffered groups, see {@link Group#buffered}
-		* @return {@true if the view was updated}
-		*/
-		update(force) {
-			if (!this._needsUpdate && !force) {
-				this.#drawOverlay(false);
-				return false;
-			}
-			const project = this._project;
-			if (project && !project._hosting) project.emitChange();
-			const hasChanges = !!force || this._updateAll || this._updateItems.size > 0 || this._updateAreas.length > 0;
-			if (project && this._fastZoom && this._partialUpdate && !hasChanges && (this._kept || this._drawnMatrix)) return this.#updateFast(project);
-			this.#dropNext();
-			if (hasChanges) this.#dropOverview();
-			this._updateAll ||= !!this._kept;
-			const ctx = this._context;
-			const size = this._viewSize;
-			const update = project ? this._takeUpdate(force) : void 0;
-			const clips = update?.clips;
-			const isMoved = this.#isMoved;
-			this.#isMoved = false;
-			if (clips?.length === 0) {
-				this._needsUpdate = false;
-				this.#drawOverlay(isMoved);
-				return isMoved;
-			}
-			if (project && force) project._bufferVersion++;
-			if (!clips) {
-				ctx.clearRect(0, 0, size.width + 1, size.height + 1);
-				this.#releaseKept();
-			}
-			if (project) {
-				const steps = this.#drawSteps(project, ctx, this._matrix, update);
-				while (!steps.next().done);
-			}
-			if (!clips) releaseLargeCanvases();
-			this._needsUpdate = false;
-			this.#drawOverlay(true);
-			return true;
-		}
-		#isMoved = false;
-		#next = null;
-		#overview = null;
-		#updates = 8;
-		#shown = null;
-		#spares = [];
-		#updateFast(project) {
-			const matrix = this._matrix;
-			let kept = this._kept ??= this.#copyPicture();
-			const overview = this.#overview ??= this.#startOverview(project);
-			if (!overview?.steps && !this.#next && !matrix.equals(kept.matrix)) this.#next = this.#startPicture(project, this.#getNextMatrix(kept));
-			const drawing = overview?.steps ? overview : this.#next;
-			let isChanged = !this.#shown?.equals(matrix);
-			if (drawing) {
-				const end = performance.now() + sliceTime;
-				let isDone;
-				do
-					isDone = !!drawing.steps.next().done;
-				while (!isDone && performance.now() < end);
-				drawing.updates++;
-				if (isDone) {
-					drawing.steps = null;
-					if (drawing === this.#next) {
-						this.#spares.push(kept.ctx);
-						kept = this._kept = drawing;
-						this.#updates = drawing.updates;
-						this.#next = null;
-					}
-					isChanged = true;
-				}
-			}
-			if (isChanged) {
-				this.#showPictures(kept, overview);
-				this.#shown = matrix.clone();
-			}
-			const isPending = !!this.#next || !!overview?.steps || !matrix.equals(kept.matrix);
-			this._needsUpdate = isPending;
-			if (isPending && !this._requested && this._autoUpdate) this.requestUpdate();
-			this.#drawOverlay(isChanged);
-			return isChanged;
-		}
-		#getNextMatrix(kept) {
-			const matrix = this._matrix;
-			const { a, tx, ty } = matrix.appended(kept.from.inverted());
-			return a < .999999 ? matrix.clone().scale(max$1(a ** (2 * this.#updates / kept.updates), maxAhead), matrix.inverseTransform(new Point(tx / (1 - a), ty / (1 - a)))) : matrix.clone();
-		}
-		#startPicture(project, matrix) {
-			const ctx = this.#takeCanvas();
-			ctx.scale(this._pixelRatio, this._pixelRatio);
-			const update = {
-				areas: [matrix.inverted()._transformBounds(new Rectangle(this._viewSize))],
-				isMoved: true,
-				padding: this._getPadding(matrix)
-			};
-			return {
-				ctx,
-				matrix,
-				from: this._matrix.clone(),
-				updates: 0,
-				steps: this.#drawSteps(project, ctx, matrix, update, sliceCount)
-			};
-		}
-		#showPictures(kept, overview) {
-			const ratio = this._pixelRatio;
-			const matrix = this._matrix;
-			const ctx = this._context;
-			const getPlace = (picture) => {
-				const { a, tx, ty } = matrix.appended(picture.matrix.inverted());
-				return {
-					a,
-					x: tx * ratio,
-					y: ty * ratio
-				};
-			};
-			const draw = (picture) => {
-				const { a, x, y } = getPlace(picture);
-				ctx.setTransform(a, 0, 0, a, x, y);
-				ctx.drawImage(picture.ctx.canvas, 0, 0);
-			};
-			ctx.save();
-			ctx.globalCompositeOperation = "copy";
-			const isCovered = matrix.a >= kept.matrix.a * .999999;
-			if (overview && !overview.steps && !isCovered) {
-				draw(overview);
-				const { width, height } = this._element;
-				const { a, x, y } = getPlace(kept);
-				const left = ceil(x);
-				const top = ceil(y);
-				ctx.setTransform(1, 0, 0, 1, 0, 0);
-				ctx.clearRect(left, top, floor(x + a * width) - left, floor(y + a * height) - top);
-				ctx.globalCompositeOperation = "source-over";
-			}
-			draw(kept);
-			ctx.restore();
-		}
-		*#drawSteps(project, ctx, matrix, update, count) {
-			const ratio = this._pixelRatio;
-			let parts = update?.clips;
-			if (!parts) {
-				if (update && project._needsPieces) parts = splitClip(new Rectangle(this._viewSize), ratio);
-				project._needsPieces = false;
-			}
-			if (parts) {
-				const { isMoved, padding } = update;
-				const inverse = matrix.inverted();
-				for (const clip of parts) {
-					const { x, y, width, height } = clip;
-					ctx.save();
-					ctx.beginPath();
-					ctx.rect(x, y, width, height);
-					ctx.clip();
-					ctx.clearRect(x, y, width, height);
-					yield* project._drawSteps(ctx, matrix, ratio, this, {
-						areas: [inverse._transformBounds(clip)],
-						clip,
-						isMoved,
-						padding
-					}, count);
-					ctx.restore();
-				}
-			} else yield* project._drawSteps(ctx, matrix, ratio, this, update, count);
-		}
-		#startOverview(project) {
-			const { width, height } = this._viewSize;
-			const content = this.#getContent(project);
-			if (content) {
-				const scale = min$2(width / content.width, height / content.height, this._matrix.a);
-				const { x, y } = content.center;
-				const matrix = this._matrix.clone().set(scale, 0, 0, scale, width / 2 - scale * x, height / 2 - scale * y);
-				return this.#startPicture(project, matrix);
-			}
-			return null;
-		}
-		#getContent(project) {
-			let content;
-			for (const layer of project._children) {
-				const bounds = layer.getPreviewBounds();
-				if (!bounds.isEmpty()) content = content?.unite(bounds) ?? bounds;
-			}
-			return content;
-		}
-		#copyPicture() {
-			const ctx = this.#takeCanvas();
-			ctx.drawImage(this._element, 0, 0);
-			const matrix = this._drawnMatrix;
-			return {
-				ctx,
-				matrix,
-				from: matrix,
-				updates: 1,
-				steps: null
-			};
-		}
-		#takeCanvas() {
-			const { width, height } = this._element;
-			const ctx = this.#spares.pop();
-			const canvas = ctx?.canvas;
-			if (canvas?.width === width && canvas.height === height) {
-				resetContext(ctx);
-				return ctx;
-			}
-			releaseCanvas(ctx ?? null);
-			return getContext({
-				width,
-				height
-			});
-		}
-		#dropNext() {
-			this.#dropPicture(this.#next);
-			this.#next = null;
-			if (this.#overview?.steps) this.#dropOverview();
-			this.#shown = null;
-		}
-		#dropOverview() {
-			this.#dropPicture(this.#overview);
-			this.#overview = null;
-		}
-		#dropPicture(picture) {
-			if (picture) {
-				picture.steps?.return(void 0);
-				this.#spares.push(picture.ctx);
-			}
-		}
-		#releaseKept() {
-			this.#dropNext();
-			this.#dropPicture(this._kept);
-			this._kept = null;
-			this.#spares.splice(3).forEach(releaseCanvas);
-		}
-		_movePicture(matrix, drawn) {
-			const ratio = this._pixelRatio;
-			const element = this._element;
-			const { width, height } = this._viewSize;
-			const { a, b, c, d, tx, ty } = matrix.appended(drawn.inverted());
-			const isWhole = (value) => abs$2(value - round(value)) < shiftEpsilon;
-			if (!(b === 0 && c === 0 && abs$2(a - 1) < shiftEpsilon && abs$2(d - 1) < shiftEpsilon && isWhole(tx * ratio) && isWhole(ty * ratio))) return null;
-			const getStart = (value) => value > shiftEpsilon ? ceil(value - shiftEpsilon) : 0;
-			const getEnd = (value, size) => value < size - shiftEpsilon ? floor(value + shiftEpsilon) : size;
-			const left = getStart(tx * ratio);
-			const top = getStart(ty * ratio);
-			const right = getEnd((tx + width) * ratio, element.width);
-			const bottom = getEnd((ty + height) * ratio, element.height);
-			const content = this.#getContent(this._project);
-			if (content) {
-				const getArea = ({ width, height }) => max$1(width, 0) * max$1(height, 0);
-				const shown = matrix._transformBounds(content).scale(ratio, [0, 0]).intersect(0, 0, element.width, element.height);
-				if (getArea(shown.intersect(left, top, right - left, bottom - top)) < getArea(shown) / 2) return null;
-			}
-			const ctx = this._context;
-			ctx.save();
-			ctx.globalCompositeOperation = "copy";
-			ctx.setTransform(1, 0, 0, 1, round(tx * ratio), round(ty * ratio));
-			ctx.drawImage(element, 0, 0);
-			ctx.restore();
-			this.#isMoved = true;
-			return [
-				new Rectangle(0, 0, element.width, top),
-				new Rectangle(0, bottom, element.width, element.height - bottom),
-				new Rectangle(0, top, left, bottom - top),
-				new Rectangle(right, top, element.width - right, bottom - top)
-			].filter((strip) => strip.width > 0 && strip.height > 0).map(({ x, y, width, height }) => new Rectangle(x - 1, y - 1, width + 2, height + 2).scale(1 / ratio, [0, 0]));
-		}
-		#drawOverlay(isViewDrawn) {
-			const tool = this._project?._scope.tool;
-			const shouldDraw = !!tool?.responds("draw");
-			let overlay = this._overlay;
-			if (shouldDraw && !overlay) {
-				overlay = this._overlay = this._element.ownerDocument.createElement("canvas");
-				Object.assign(overlay.style, {
-					position: "absolute",
-					pointerEvents: "none"
-				});
-				isViewDrawn = true;
-			}
-			if (overlay && (isViewDrawn || this._needsOverlay)) {
-				if (shouldDraw) {
-					const element = this._element;
-					if (overlay.previousElementSibling !== element) element.after(overlay);
-					const { start } = getInsets(element);
-					const { width, height } = this._viewSize;
-					const ratio = this._pixelRatio;
-					Object.assign(overlay.style, {
-						left: `${element.offsetLeft + start.width}px`,
-						top: `${element.offsetTop + start.height}px`,
-						width: `${width}px`,
-						height: `${height}px`,
-						zIndex: getStyles(element).zIndex
-					});
-					const ctx = overlay.getContext("2d");
-					const pixelWidth = width * ratio;
-					const pixelHeight = height * ratio;
-					if (overlay.width === pixelWidth && overlay.height === pixelHeight) {
-						ctx.setTransform(1, 0, 0, 1, 0, 0);
-						ctx.clearRect(0, 0, pixelWidth, pixelHeight);
-					} else {
-						overlay.width = pixelWidth;
-						overlay.height = pixelHeight;
-					}
-					ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-					tool._draw(ctx, ratio, this);
-				} else {
-					overlay.remove();
-					this._overlay = null;
-				}
-			}
-			this._needsOverlay = false;
+			super(project, canvas, canvasRendererFactory);
 		}
 	};
 
@@ -28641,7 +29385,8 @@ var paper = (function() {
 		dashOffset: ["stroke-dashoffset", "number"],
 		paintOrder: ["paint-order", "order"],
 		fontFamily: ["font-family", "string"],
-		fontWeight: ["font-weight", "font"],
+		fontStyle: ["font-style", "string"],
+		fontWeight: ["font-weight", "string"],
 		fontSize: ["font-size", "number"],
 		letterTracking: ["letter-spacing", "tracking"],
 		justification: [
@@ -28679,8 +29424,8 @@ var paper = (function() {
 			type,
 			property,
 			attribute,
-			toSVG: lookup ?? null,
-			fromSVG: lookup ? Object.fromEntries(Object.entries(lookup).map(([name, value]) => [value, name === "true" ? true : name === "false" ? false : name])) : null,
+			toSvg: lookup ?? null,
+			fromSvg: lookup ? Object.fromEntries(Object.entries(lookup).map(([name, value]) => [value, name === "true" ? true : name === "false" ? false : name])) : null,
 			exportFilter: exportFilter ?? null
 		};
 	}
@@ -28695,6 +29440,59 @@ var paper = (function() {
 		"xmlns": xmlnsNamespace,
 		"xmlns:xlink": xmlnsNamespace
 	};
+	const entities = {
+		"&": "&amp;",
+		"<": "&lt;",
+		">": "&gt;",
+		"\"": "&quot;"
+	};
+	/**
+	* Serializes an SVG node description to an XML string, with no document.
+	*
+	* @private
+	*/
+	function serializeSvg(node) {
+		const escape = (value, isAttribute) => value.replace(isAttribute ? /[&"<>]/g : /[&<>]/g, (char) => entities[char]);
+		function serialize(current, isRoot, hasXlink) {
+			const { tag, attributes, children } = current;
+			const usesXlink = hasXlink || "xmlns:xlink" in attributes;
+			let result = `<${tag}`;
+			if (isRoot && !("xmlns" in attributes)) result += ` xmlns="${svgNamespace}"`;
+			for (const [name, value] of Object.entries(attributes)) result += ` ${name === "href" && usesXlink ? "xlink:href" : name}="${escape(value, true)}"`;
+			if (children.length) {
+				result += tag === "defs" ? ">\n" : ">";
+				for (const child of children) result += typeof child === "string" ? escape(child, false) : serialize(child, false, usesXlink);
+				result += `</${tag}>`;
+				if (tag === "defs" || tag === "filter") result += "\n";
+			} else result += "/>";
+			return result;
+		}
+		return serialize(node, true, false);
+	}
+	/**
+	* Builds an SVG DOM tree from a node description in the given document.
+	*
+	* @private
+	*/
+	function createSvgNodes(node, document = getDocument()) {
+		function create(current, namespaces) {
+			const element = document.createElementNS(svgNamespace, current.tag);
+			let ownNamespaces = namespaces;
+			for (const [name, value] of Object.entries(current.attributes)) if (name.startsWith("xmlns:")) {
+				if (ownNamespaces === namespaces) ownNamespaces = { ...namespaces };
+				ownNamespaces[name.slice(6)] = value;
+			}
+			for (const [name, value] of Object.entries(current.attributes)) {
+				const colon = name.indexOf(":");
+				const namespace = attributeNamespace[name] ?? (name.startsWith("xmlns:") ? xmlnsNamespace : colon > 0 ? ownNamespaces[name.slice(0, colon)] : void 0);
+				if (namespace) element.setAttributeNS(namespace, name, value);
+				else element.setAttribute(name, value);
+			}
+			for (const child of current.children) element.appendChild(typeof child === "string" ? document.createTextNode(child) : create(child, ownNamespaces));
+			return element;
+		}
+		return create(node, {});
+	}
 	/**
 	* Creates an SVG element with the tag and the attributes, with their numbers
 	* formatted by the formatter.
@@ -28716,6 +29514,16 @@ var paper = (function() {
 		return value === "null" ? null : value;
 	}
 	/**
+	* Sets one SVG attribute on the node, in its namespace if it has one.
+	*
+	* @private
+	*/
+	function setSvgAttribute(node, name, value) {
+		const namespace = attributeNamespace[name];
+		if (namespace) node.setAttributeNS(namespace, name, value);
+		else node.setAttribute(name, value);
+	}
+	/**
 	* Sets the attributes on the node, in their namespaces if they have one, with
 	* their numbers formatted by the formatter.
 	*
@@ -28724,10 +29532,8 @@ var paper = (function() {
 	function setSvgAttributes(node, attributes, formatter) {
 		for (const name in attributes) {
 			let value = attributes[name];
-			const namespace = attributeNamespace[name];
 			if (typeof value === "number" && formatter) value = formatter.number(value);
-			if (namespace) node.setAttributeNS(namespace, name, value);
-			else node.setAttribute(name, value);
+			setSvgAttribute(node, name, value);
 		}
 		return node;
 	}
@@ -28758,15 +29564,49 @@ var paper = (function() {
 	*/
 	function getGeometryHash(node) {
 		let hash = 2166136261;
-		for (const element of [node, ...node.querySelectorAll("*")]) for (const name of geometryAttributes) {
-			const value = element.getAttribute(name);
-			if (value != null) for (const char of `${name}=${value};`) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
-		}
+		const hashAttributes = (get) => {
+			for (const name of geometryAttributes) {
+				const value = get(name);
+				if (value != null) for (const char of `${name}=${value};`) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
+			}
+		};
+		if ("tag" in node) {
+			const visit = (current) => {
+				hashAttributes((name) => current.attributes[name]);
+				for (const child of current.children) if (typeof child !== "string") visit(child);
+			};
+			visit(node);
+		} else for (const element of [node, ...node.querySelectorAll("*")]) hashAttributes((name) => element.getAttribute(name));
 		return (hash >>> 0).toString(16).padStart(8, "0");
 	}
 
 //#endregion
 //#region src/svg/svgExport.ts
+/**
+	* Store for `<defs>` entries built during SVG export. Overridden by
+	* `LiveSvgDefinitions` in `SvgRenderer` for live `<defs>` DOM management.
+	*
+	* @private
+	*/
+	var SvgDefinitions = class {
+		prefix;
+		nodes = [];
+		byType = {};
+		constructor(prefix = "") {
+			this.prefix = prefix;
+		}
+		get(type, key) {
+			return this.byType[type]?.get(key);
+		}
+		add(type, key, node) {
+			const map = this.byType[type] ??= /* @__PURE__ */ new Map();
+			const id = `${this.prefix}${type}-${map.size + 1}`;
+			node.attributes.id = id;
+			map.set(key, node);
+			this.nodes.push(node);
+			return id;
+		}
+	};
 	function getTransform(matrix, options, names) {
 		const attrs = {};
 		let { translation } = matrix;
@@ -28780,43 +29620,39 @@ var paper = (function() {
 			attrs[names[0]] = point.x;
 			attrs[names[1]] = point.y;
 		}
-		if (!matrix.isIdentity()) {
-			const decomposed = matrix.decompose();
-			if (decomposed) {
-				const parts = [];
-				const { rotation: angle, scaling: scale, skewing: skew } = decomposed;
-				if (translation && !translation.isZero()) parts.push(`translate(${options.formatter.point(translation)})`);
-				if (angle) parts.push(`rotate(${options.formatter.number(angle)})`);
-				if (!isZero(scale.x - 1) || !isZero(scale.y - 1)) parts.push(`scale(${options.formatter.point(scale)})`);
-				if (skew.x) parts.push(`skewX(${options.formatter.number(skew.x)})`);
-				if (skew.y) parts.push(`skewY(${options.formatter.number(skew.y)})`);
-				attrs.transform = parts.join(" ");
-			} else attrs.transform = `matrix(${matrix.values.join(",")})`;
-		}
+		const transform = getSvgTransform(matrix, options.formatter, translation);
+		if (transform) attrs.transform = transform;
 		options.elementMatrix = matrix;
 		return attrs;
 	}
 	function exportGroup(item, options) {
-		const attrs = getTransform(item._matrix, options);
-		const node = createSvgElement("g", attrs, options.formatter);
-		for (const child of item._children) if (child.clipMask) {
+		const node = createNode("g", getTransform(item._matrix, options), options.formatter);
+		if (item !== options.shallowItem) for (const child of item._children) if (child.clipMask) {
 			const clip = exportClip(child, options);
-			setDefinition(child, clip, "clip", options);
-			setSvgAttributes(node, { "clip-path": `url(#${clip.id})` });
+			const id = options.definitions.add("clip", child, clip);
+			node.attributes["clip-path"] = `url(#${id})`;
 		} else {
-			const childNode = exportSVG(child, options);
-			if (childNode) node.appendChild(childNode);
+			const childNode = exportSvg(child, options);
+			if (childNode) node.children.push(childNode);
+		}
+		else {
+			const clipItem = item._getClipItem();
+			if (clipItem) {
+				const clip = exportClip(clipItem, options);
+				const id = options.definitions.add("clip", clipItem, clip);
+				node.attributes["clip-path"] = `url(#${id})`;
+			}
 		}
 		return node;
 	}
 	function exportClip(item, options) {
-		const clip = createSvgElement("clipPath");
+		const clip = createNode("clipPath");
 		function addItem(item) {
 			if (item instanceof Group) {
 				for (const child of item._children) if (!child._clipMask) addItem(child);
 			} else {
-				const node = exportSVG(item, options);
-				if (node) clip.appendChild(node);
+				const node = exportSvg(item, options);
+				if (node) clip.children.push(node);
 			}
 		}
 		if (item instanceof Group) item = transformItem(item.clone({ insert: false }), null, {
@@ -28833,22 +29669,22 @@ var paper = (function() {
 		attrs.x -= size.width / 2;
 		attrs.y -= size.height / 2;
 		if (options.reuseImages) {
-			let node = getDefinition$1(href, "image", options);
+			let node = options.definitions.get("image", href);
 			if (!node) {
-				node = createSvgElement("image", {
+				node = createNode("image", {
 					width: size.width,
 					height: size.height,
 					href
 				}, options.formatter);
-				setDefinition(href, node, "image", options);
+				options.definitions.add("image", href, node);
 			}
-			attrs.href = `#${node.id}`;
-			return createSvgElement("use", attrs, options.formatter);
+			attrs.href = `#${node.attributes.id}`;
+			return createNode("use", attrs, options.formatter);
 		} else {
 			attrs.width = size.width;
 			attrs.height = size.height;
 			attrs.href = href;
-			return createSvgElement("image", attrs, options.formatter);
+			return createNode("image", attrs, options.formatter);
 		}
 	}
 	function exportPath(item, options) {
@@ -28882,7 +29718,7 @@ var paper = (function() {
 			attrs.d = getPathData(item, options.precision);
 		}
 		if (segmentsData) attrs["data-paper-segments"] = segmentsData;
-		return createSvgElement(type, attrs, options.formatter);
+		return createNode(type, attrs, options.formatter);
 	}
 	function exportShape(item, options) {
 		const type = item._type;
@@ -28902,7 +29738,7 @@ var paper = (function() {
 			attrs.rx = radius.width;
 			attrs.ry = radius.height;
 		}
-		return createSvgElement(isRectangle ? "rect" : type, attrs, options.formatter);
+		return createNode(isRectangle ? "rect" : type, attrs, options.formatter);
 	}
 	function exportCompoundPath(item, options) {
 		const attrs = getTransform(item._matrix, options);
@@ -28910,7 +29746,7 @@ var paper = (function() {
 		const segmentsData = getSegmentsData(item);
 		if (data) attrs.d = data;
 		if (segmentsData) attrs["data-paper-segments"] = segmentsData;
-		return createSvgElement("path", attrs, options.formatter);
+		return createNode("path", attrs, options.formatter);
 	}
 	function getSegmentsData(item) {
 		const paths = item._getPaths();
@@ -28933,25 +29769,25 @@ var paper = (function() {
 	function exportSymbolItem(item, options) {
 		const attrs = getTransform(item._matrix, options, ["x", "y"]);
 		const definition = item._definition;
-		let node = getDefinition$1(definition, "symbol", options);
+		let node = options.definitions.get("symbol", definition);
 		const definitionItem = definition._item;
 		const bounds = definitionItem.strokeBounds;
 		if (!node) {
-			node = createSvgElement("symbol", { viewBox: options.formatter.rectangle(bounds) });
-			const content = exportSVG(definitionItem, {
+			node = createNode("symbol", { viewBox: options.formatter.rectangle(bounds) });
+			const content = exportSvg(definitionItem, {
 				...options,
 				isInSymbol: true
 			});
-			if (content) node.appendChild(content);
-			setDefinition(definition, node, "symbol", options);
+			if (content) node.children.push(content);
+			options.definitions.add("symbol", definition, node);
 		}
-		attrs.href = `#${node.id}`;
+		attrs.href = `#${node.attributes.id}`;
 		attrs.x += bounds.x;
 		attrs.y += bounds.y;
 		attrs.width = bounds.width;
 		attrs.height = bounds.height;
 		attrs.overflow = "visible";
-		return createSvgElement("use", attrs, options.formatter);
+		return createNode("use", attrs, options.formatter);
 	}
 	function getElementColor(color, options) {
 		const inverse = options.elementMatrix.inverted();
@@ -28963,7 +29799,7 @@ var paper = (function() {
 	}
 	function exportGradient(color, options) {
 		color = getElementColor(color, options);
-		let gradientNode = getDefinition$1(color, "color", options);
+		let gradientNode = options.definitions.get("color", color);
 		if (!gradientNode) {
 			const { gradient, origin, destination } = color;
 			const { radial } = gradient;
@@ -28993,25 +29829,25 @@ var paper = (function() {
 				y2: destination.y
 			};
 			attrs.gradientUnits = "userSpaceOnUse";
-			gradientNode = createSvgElement(`${radial ? "radial" : "linear"}Gradient`, attrs, options.formatter);
+			gradientNode = createNode(`${radial ? "radial" : "linear"}Gradient`, attrs, options.formatter);
 			const { stops } = gradient;
 			for (const [i, { color: stopColor, offset }] of stops.entries()) {
 				const { alpha } = stopColor;
 				attrs = {
 					"offset": offset ?? i / (stops.length - 1),
-					"stop-color": stopColor.toCSS(true)
+					"stop-color": stopColor.toCss(true)
 				};
 				if (alpha < 1) attrs["stop-opacity"] = alpha;
-				gradientNode.appendChild(createSvgElement("stop", attrs, options.formatter));
+				gradientNode.children.push(createNode("stop", attrs, options.formatter));
 			}
-			setDefinition(color, gradientNode, "color", options);
+			options.definitions.add("color", color, gradientNode);
 		}
-		return `url(#${gradientNode.id})`;
+		return `url(#${gradientNode.attributes.id})`;
 	}
 	function exportPattern(color, options) {
 		const matrix = options.elementMatrix;
 		color = getElementColor(color, options);
-		let patternNode = getDefinition$1(color, "pattern", options);
+		let patternNode = options.definitions.get("pattern", color);
 		if (!patternNode) {
 			const { pattern } = color;
 			const cell = pattern._getRepeat()?.bounds ?? new Rectangle();
@@ -29025,38 +29861,32 @@ var paper = (function() {
 				patternUnits: "userSpaceOnUse"
 			};
 			if (transform) attrs.patternTransform = transform;
-			patternNode = createSvgElement("pattern", attrs, options.formatter);
-			const content = exportSVG(pattern._item, options);
-			if (content) for (const offset of pattern._getOffsets(cell)) if (offset.isZero()) patternNode.appendChild(content);
-			else {
-				const group = createSvgElement("g", getTransform(new Matrix().translate(offset), options), options.formatter);
-				group.appendChild(content.cloneNode(true));
-				patternNode.appendChild(group);
-			}
-			setDefinition(color, patternNode, "pattern", options);
+			patternNode = createNode("pattern", attrs, options.formatter);
+			const content = exportSvg(pattern._item, options);
+			if (content) for (const offset of pattern._getOffsets(cell)) if (offset.isZero()) patternNode.children.push(content);
+			else patternNode.children.push(createNode("g", getTransform(new Matrix().translate(offset), options), options.formatter, [content]));
+			options.definitions.add("pattern", color, patternNode);
 		}
 		options.elementMatrix = matrix;
-		return `url(#${patternNode.id})`;
+		return `url(#${patternNode.attributes.id})`;
 	}
-	function exportShadow(item, options) {
+	function exportShadow(item, { color, blur, offset }, options) {
 		const box = item.internalBounds;
 		if (!box.width || !box.height) return null;
-		const { shadowOffset: offset, shadowBlur } = item._style;
-		const color = item._style.shadowColor;
-		const deviation = shadowBlur / 2;
+		const deviation = blur / 2;
 		const bounds = item.getStrokeBounds(new Matrix());
 		const rect = bounds.unite(new Rectangle(bounds.point.add(offset), bounds.size)).expand(6 * deviation);
 		const region = new Matrix().scale(100 / box.width, 100 / box.height).translate(box.point.negate())._transformBounds(rect);
-		const filter = createSvgElement("filter");
+		const filter = createNode("filter");
 		function add(type, attrs) {
-			filter.appendChild(createSvgElement(type, attrs, options.formatter));
+			filter.children.push(createNode(type, attrs, options.formatter));
 		}
 		for (const key of [
 			"x",
 			"y",
 			"width",
 			"height"
-		]) filter.setAttribute(key, `${options.formatter.number(region[key])}%`);
+		]) filter.attributes[key] = `${options.formatter.number(region[key])}%`;
 		if (deviation > 0) add("feGaussianBlur", {
 			in: "SourceAlpha",
 			stdDeviation: deviation,
@@ -29069,7 +29899,7 @@ var paper = (function() {
 			result: "offset"
 		});
 		add("feFlood", {
-			"flood-color": color.toCSS(true),
+			"flood-color": color.toCss(true),
 			"flood-opacity": color.alpha,
 			"result": "color"
 		});
@@ -29084,14 +29914,13 @@ var paper = (function() {
 			in2: "shadow",
 			operator: "over"
 		});
-		setDefinition(item, filter, "filter", options);
-		return `url(#${filter.id})`;
+		return `url(#${options.definitions.add("filter", item, filter)})`;
 	}
 	function exportText(item, options) {
 		const attrs = getTransform(item._matrix, options, ["x", "y"]);
 		const isPointText = item instanceof PointText;
 		if (isPointText && item.letterRotation) attrs.rotate = item.letterRotation;
-		const node = createSvgElement("text", attrs, options.formatter);
+		const node = createNode("text", attrs, options.formatter);
 		const story = item._story;
 		const lines = item._getLayout();
 		function createSpan(style, attributes, content) {
@@ -29105,9 +29934,7 @@ var paper = (function() {
 				}
 			}
 			if (isPointText && isRun && item.letterRotation === void 0) spanAttrs.rotate = style.letterRotation;
-			const span = createSvgElement("tspan", spanAttrs, options.formatter);
-			if (isRun) span.textContent = content;
-			return span;
+			return createNode("tspan", spanAttrs, options.formatter, content ? [content] : []);
 		}
 		function addRuns(parent, line) {
 			const runs = [];
@@ -29120,8 +29947,11 @@ var paper = (function() {
 				});
 			}
 			const spans = runs.map((run) => createSpan(run.style, null, run.content));
-			if (spans.some((span) => span.attributes.length > 0)) for (const span of spans) parent.appendChild(span);
-			else parent.textContent = runs.map((run) => run.content).join("");
+			if (spans.some((span) => Object.keys(span.attributes).length > 0)) parent.children.push(...spans);
+			else {
+				const content = runs.map((run) => run.content).join("");
+				if (content) parent.children.push(content);
+			}
 		}
 		if (isPointText) for (const line of lines) {
 			const paragraph = story._getParagraph(line.start).style;
@@ -29133,9 +29963,9 @@ var paper = (function() {
 					y: attrs.y + line.y
 				});
 				addRuns(span, line);
-				node.appendChild(span);
+				node.children.push(span);
 			} else {
-				setSvgAttributes(node, { x }, options.formatter);
+				addAttributes(node.attributes, { x }, options.formatter);
 				addRuns(node, line);
 			}
 		}
@@ -29143,7 +29973,7 @@ var paper = (function() {
 			const { justification } = item;
 			const anchor = justification && justification !== "left" && { "text-anchor": "start" };
 			for (const line of lines) {
-				const span = createSvgElement("tspan", {
+				const span = createNode("tspan", {
 					x: attrs.x + line.x,
 					y: attrs.y + line.y,
 					...anchor
@@ -29156,9 +29986,9 @@ var paper = (function() {
 						y: attrs.y + origin.y
 					};
 					if (angle) pieceAttrs.rotate = angle;
-					span.appendChild(createSpan(piece.style, pieceAttrs, piece.content));
+					span.children.push(createSpan(piece.style, pieceAttrs, piece.content));
 				}
-				node.appendChild(span);
+				node.children.push(span);
 			}
 		}
 		return node;
@@ -29211,11 +30041,7 @@ var paper = (function() {
 		if (type === "style") {
 			if (cssBlendModes.has(value)) style.push(`${attribute}: ${value}`);
 			else attrs["data-paper-blend-mode"] = value;
-		} else if (type === "font") {
-			const font = `${value}`.match(/^(.*?)\s*\b(italic|oblique)\b\s*(.*)$/i);
-			attrs[attribute] = font ? `${font[1]} ${font[3]}`.trim() || "normal" : value;
-			if (font) attrs["font-style"] = font[2].toLowerCase();
-		} else attrs[attribute] = value == null ? "none" : type === "color" ? value.gradient ? exportGradient(value, options) : value.pattern ? exportPattern(value, options) : value.toCSS(true) : type === "array" ? value.join(",") : type === "lookup" ? entry.toSVG[value] : type === "tracking" ? value && `${value / 1e3}em` : value;
+		} else attrs[attribute] = value == null ? "none" : type === "color" ? value.gradient ? exportGradient(value, options) : value.pattern ? exportPattern(value, options) : value.toCss(true) : type === "array" ? value.join(",") : type === "lookup" ? entry.toSvg[value] : type === "tracking" ? value && `${value / 1e3}em` : value;
 	}
 	function applyStyle(item, node, options) {
 		const attrs = {};
@@ -29228,46 +30054,38 @@ var paper = (function() {
 		const paths = item.dashAlignment === "corners" ? item._getPathValues?.(null) : null;
 		const dashes = paths?.length === 1 ? getDashPattern(paths[0], item.dashArray, 0, "corners") : null;
 		if (item._name != null) attrs.id = item._name;
+		const reduce = options.reduceAttributes !== false && options.groupStyles !== false;
 		for (const entry of Object.values(svgStyles)) {
 			const { property } = entry;
+			if (isGroup && options.groupStyles === false && property in item._style._defaults) continue;
 			const value = dashes?.[property] ?? values[property];
 			const isPaintServer = entry.type === "color" && value && (value.gradient || value.pattern);
-			if (parent && !(property in parentStyle)) parentStyle[property] = parentValues[property];
+			if (parent && reduce && !(property in parentStyle)) parentStyle[property] = parentValues[property];
 			const key = property;
 			const isInheritedStyle = options.isInSymbol && property in item._style._defaults && (isGroup || (item._getStyles(key)?.every((s) => s._values[key] === void 0) ?? item._style._values[key] === void 0));
-			if (value !== void 0 && !isInheritedStyle && (isPaintServer ? !isGroup : entry.exportFilter ? entry.exportFilter(item, value) : options.reduceAttributes === false || !parent || !equals(parentStyle[property], value))) setAttributes(attrs, style, entry, value, values.direction, options);
+			if (value !== void 0 && !isInheritedStyle && (isPaintServer ? !isGroup : entry.exportFilter ? entry.exportFilter(item, value) : !reduce || !parent || !equals(parentStyle[property], value))) setAttributes(attrs, style, entry, value, values.direction, options);
 		}
-		const filter = item._style._getOwn("shadowColor") && item.hasShadow() && exportShadow(item, options);
+		const { shadow } = item._style._getPaint();
+		const filter = shadow && exportShadow(item, shadow, options);
 		if (filter) attrs.filter = filter;
 		if (style.length) attrs.style = style.join(";");
 		if (!item._visible) attrs.visibility = "hidden";
-		return setSvgAttributes(node, attrs, options.formatter);
-	}
-	function getDefinition$1(key, type, options) {
-		return options.definitions[type]?.get(key);
-	}
-	function setDefinition(key, node, type, options) {
-		const definitions = options.definitions[type] ??= /* @__PURE__ */ new Map();
-		node.id = `${options.idPrefix || ""}${type}-${definitions.size + 1}`;
-		definitions.set(key, node);
-		options.defs.appendChild(node);
+		addAttributes(node.attributes, attrs, options.formatter);
+		return node;
 	}
 	function exportDefinitions(node, options) {
 		let svg = node;
-		const { defs } = options;
-		if (defs.firstChild) {
-			if (node.nodeName.toLowerCase() !== "svg") {
-				svg = createSvgElement("svg");
-				svg.appendChild(node);
-			}
-			svg.insertBefore(defs, svg.firstChild);
+		const { nodes } = options.definitions;
+		if (nodes.length) {
+			if (svg.tag !== "svg") svg = createNode("svg", void 0, void 0, [node]);
+			svg.children.unshift(createNode("defs", void 0, void 0, nodes));
 		}
-		return options.asString ? new (getDocument()).defaultView.XMLSerializer().serializeToString(svg).replace(/<defs>|<\/filter>|<\/defs>/g, "$&\n") : svg;
+		return options.asString ? serializeSvg(svg) : createSvgNodes(svg);
 	}
-	function exportSVG(item, options) {
+	function exportSvg(item, options) {
 		const output = getEffectReplacement(item) ?? (item instanceof Shape && hasAlignedStroke(item) ? item.toPath(false) : null);
 		if (output) {
-			const node = exportSVG(output, options);
+			const node = exportSvg(output, options);
 			if (node) storeItem(item, node, options);
 			return node;
 		}
@@ -29281,8 +30099,8 @@ var paper = (function() {
 				node
 			}) || node;
 			const data = JSON.stringify(item._data);
-			if (data && data !== "{}" && data !== "null") node.setAttribute("data-paper-data", data);
-			if (item instanceof Layer) node.setAttribute("data-paper-layer", "");
+			if (data && data !== "{}" && data !== "null") node.attributes["data-paper-data"] = data;
+			if (item instanceof Layer) node.attributes["data-paper-layer"] = "";
 		}
 		if (node) {
 			applyStyle(item, node, options);
@@ -29294,16 +30112,16 @@ var paper = (function() {
 		return node;
 	}
 	function storeItem(item, node, options) {
-		node.setAttribute("data-paper-item", JSON.stringify({
+		node.attributes["data-paper-item"] = JSON.stringify({
 			check: getGeometryHash(node),
-			item: item.exportJSON({
+			item: item.exportJson({
 				asString: false,
 				precision: options.precision
 			})
-		}));
+		});
 	}
 	function hasAlignedStroke(item) {
-		return item.hasStroke() && getStrokeAlignment(item) !== "center";
+		return !!item.style._getPaint().stroke && getStrokeAlignment(item) !== "center";
 	}
 	function exportAlignedStroke(item, node, options) {
 		const { formatter } = options;
@@ -29316,40 +30134,43 @@ var paper = (function() {
 				y
 			})}h${formatter.number(width)}v${formatter.number(height)}h${formatter.number(-width)}z${data}`;
 		}
-		const clip = createSvgElement("clipPath");
-		clip.appendChild(createSvgElement("path", {
+		const clip = createNode("clipPath", void 0, void 0, [createNode("path", {
 			"d": data,
 			"clip-rule": isInside ? item.fillRule : "evenodd"
-		}));
-		setDefinition(clip, clip, "clip", options);
+		})]);
+		const id = options.definitions.add("clip", item._style, clip);
 		const attrs = {
 			"stroke-width": item.strokeWidth * 2,
-			"clip-path": `url(#${clip.id})`
+			"clip-path": `url(#${id})`
 		};
-		if (isInside || !item.hasFill()) return setSvgAttributes(node, attrs, formatter);
-		const group = createSvgElement("g");
-		for (const name of itemAttributes) {
-			const value = node.getAttribute(name);
-			if (value !== null) {
-				group.setAttribute(name, value);
-				node.removeAttribute(name);
-			}
+		if (isInside || !item.style._getPaint().fill) {
+			addAttributes(node.attributes, attrs, formatter);
+			return node;
 		}
-		const stroke = node.cloneNode();
-		stroke.removeAttribute("data-paper-segments");
-		node.setAttribute("stroke", "none");
-		group.append(node, setSvgAttributes(stroke, {
+		const group = createNode("g");
+		for (const name of itemAttributes) if (name in node.attributes) {
+			group.attributes[name] = node.attributes[name];
+			delete node.attributes[name];
+		}
+		const stroke = {
+			tag: node.tag,
+			attributes: { ...node.attributes },
+			children: []
+		};
+		delete stroke.attributes["data-paper-segments"];
+		node.attributes.stroke = "none";
+		addAttributes(stroke.attributes, {
 			fill: "none",
 			...attrs
-		}, formatter));
+		}, formatter);
+		group.children.push(...item.paintOrder === "stroke" ? [stroke, node] : [node, stroke]);
 		return group;
 	}
 	function createOptions(options) {
 		return {
 			...options,
 			formatter: new Formatter(options?.precision),
-			defs: createSvgElement("defs"),
-			definitions: {},
+			definitions: new SvgDefinitions(options?.idPrefix),
 			parentStyles: {},
 			elementMatrix: new Matrix()
 		};
@@ -29358,25 +30179,51 @@ var paper = (function() {
 		const matrix = options.matrix || bounds === "view" && view._matrix || null;
 		const rect = bounds === "view" ? new Rectangle([0, 0], view.viewSize) : bounds === "content" ? getCombinedBounds(items, (item) => matrix?.appended(item._matrix) ?? null, { stroke: true }).rect : bounds && Rectangle.from(bounds);
 		const attrs = {
-			"version": "1.1",
 			"xmlns": svgNamespace,
-			"xmlns:xlink": xlinkNamespace
+			"xmlns:xlink": xlinkNamespace,
+			"version": "1.1"
 		};
 		if (rect) {
 			attrs.width = rect.width;
 			attrs.height = rect.height;
 			attrs.viewBox = options.formatter.rectangle(rect);
 		}
-		const node = createSvgElement("svg", attrs, options.formatter);
+		const node = createNode("svg", attrs, options.formatter);
 		let parent = node;
-		if (matrix && !matrix.isIdentity()) parent = node.appendChild(createSvgElement("g", getTransform(matrix, options), options.formatter));
+		if (matrix && !matrix.isIdentity()) {
+			parent = createNode("g", getTransform(matrix, options), options.formatter);
+			node.children.push(parent);
+		}
 		for (const item of items) {
-			const child = exportSVG(item, options);
-			if (child) parent.appendChild(child);
+			const child = exportSvg(item, options);
+			if (child) parent.children.push(child);
 		}
 		return exportDefinitions(node, options);
 	}
-	function exportItemSVG(item, exportOptions) {
+	/**
+	* Returns the formatted SVG `transform` attribute string for a matrix, or
+	* `null` when it is the identity matrix.
+	*
+	* @private
+	*/
+	function getSvgTransform(matrix, formatter, translation = matrix.translation) {
+		if (!matrix.isIdentity()) {
+			const decomposed = matrix.decompose();
+			if (decomposed) {
+				const parts = [];
+				const { rotation: angle, scaling: scale, skewing: skew } = decomposed;
+				if (translation && !translation.isZero()) parts.push(`translate(${formatter.point(translation)})`);
+				if (angle) parts.push(`rotate(${formatter.number(angle)})`);
+				if (!isZero(scale.x - 1) || !isZero(scale.y - 1)) parts.push(`scale(${formatter.point(scale)})`);
+				if (skew.x) parts.push(`skewX(${formatter.number(skew.x)})`);
+				if (skew.y) parts.push(`skewY(${formatter.number(skew.y)})`);
+				return parts.join(" ");
+			}
+			return `matrix(${matrix.values.join(",")})`;
+		}
+		return null;
+	}
+	function exportItemSvg(item, exportOptions) {
 		const options = {
 			...createOptions(exportOptions),
 			root: item
@@ -29384,13 +30231,25 @@ var paper = (function() {
 		const { bounds } = options;
 		if (bounds || options.matrix) return exportRoot([item], item.view, bounds, options);
 		else {
-			const node = exportSVG(item, options);
+			const node = exportSvg(item, options);
 			return node && exportDefinitions(node, options);
 		}
 	}
-	function exportProjectSVG(project, exportOptions) {
+	function exportProjectSvg(project, exportOptions) {
 		const options = createOptions(exportOptions);
 		return exportRoot(project._children, project.view, options.bounds ?? "view", options);
+	}
+	function createNode(tag, attributes, formatter, children = []) {
+		const formatted = {};
+		if (attributes) addAttributes(formatted, attributes, formatter);
+		return {
+			tag,
+			attributes: formatted,
+			children
+		};
+	}
+	function addAttributes(target, attributes, formatter) {
+		for (const [name, value] of Object.entries(attributes)) target[name] = `${typeof value === "number" && formatter ? formatter.number(value) : value}`;
 	}
 
 //#endregion
@@ -29775,12 +30634,12 @@ var paper = (function() {
 	const attributes = {};
 	const inheritedAttributes = /* @__PURE__ */ new Set();
 	for (const entry of Object.values(svgStyles)) {
-		const { attribute, property, type, fromSVG } = entry;
+		const { attribute, property, type, fromSvg } = entry;
 		if (property in Style.prototype) inheritedAttributes.add(attribute);
 		attributes[attribute] = function(item, value, name, node, styles, options) {
 			if (property in item) {
 				const values = item;
-				values[property] = convertValue(value, type, fromSVG, options);
+				values[property] = convertValue(value, type, fromSvg, options);
 				if (type === "color") {
 					const color = values[property];
 					if (color?._scaleToBounds) {
@@ -29815,15 +30674,6 @@ var paper = (function() {
 		},
 		"data-paper-blend-mode"(item, value) {
 			if ("blendMode" in item) item.blendMode = value;
-		},
-		"font-style"(item, value) {
-			if ("fontWeight" in item) {
-				const weight = `${item.fontWeight}`.replace(/\s*\b(italic|oblique)\b/gi, "");
-				if (/^(italic|oblique)$/i.test(value)) {
-					const style = value.toLowerCase();
-					item.fontWeight = /^(normal|400)$/.test(weight) ? style : `${weight} ${style}`;
-				} else if (value === "normal") item.fontWeight = weight || "normal";
-			}
 		},
 		"letter-spacing"(item, value) {
 			if ("letterTracking" in item) {
@@ -29931,7 +30781,7 @@ var paper = (function() {
 		const json = node.getAttribute("data-paper-item");
 		if (json) {
 			const { check, item } = JSON.parse(json);
-			if (check === getGeometryHash(node) && !(options.fetchImages === false && hasLinkedRaster(item))) return importWithStyle(new Style(), () => importJSON(item));
+			if (check === getGeometryHash(node) && !(options.fetchImages === false && hasLinkedRaster(item))) return importWithStyle(new Style(), () => importJson(item));
 		}
 		return null;
 	}
@@ -30026,10 +30876,10 @@ var paper = (function() {
 	function isPlainGroup(item) {
 		return item instanceof Group && !(item instanceof Layer);
 	}
-	function importSVG(source, options, owner) {
+	function importSvg(source, options, owner) {
 		if (!source) return null;
 		const node = typeof source !== "string" ? source : /^[\s\S]*</.test(source) ? new (getDocument()).defaultView.DOMParser().parseFromString(source.trim(), "image/svg+xml") : getDocument().getElementById(source);
-		if (!node) throw new Error(`Unable to find the SVG element '${source}', use loadSVG() to load files.`);
+		if (!node) throw new Error(`Unable to find the SVG element '${source}', use loadSvg() to load files.`);
 		if (!node.nodeName) throw new Error(`Unsupported SVG source: '${source}'.`);
 		const root = "documentElement" in node ? node.documentElement : node;
 		const importOptions = {
@@ -30059,11 +30909,11 @@ var paper = (function() {
 		if (item && importOptions.insert !== false) for (const child of layers || [item]) owner._insertItem(void 0, child);
 		return layers || item;
 	}
-	async function loadSVG(source, options, owner) {
+	async function loadSvg(source, options, owner) {
 		const scope = getScope();
 		const svg = typeof source === "string" ? await fetchText(source) : await source.text();
 		scope.activate();
-		return importSVG(svg, options, owner);
+		return importSvg(svg, options, owner);
 	}
 	function importWithStyle(style, importContent) {
 		const { project } = getScope();
@@ -30193,7 +31043,7 @@ var paper = (function() {
 		guide: 128,
 		empty: 256
 	};
-	const boundsFlags = ChangeFlag.GEOMETRY | ChangeFlag.STROKE;
+	const boundsFlags = ChangeFlag.GEOMETRY | ChangeFlag.TRANSFORM | ChangeFlag.STROKE | ChangeFlag.COMPOSITE | ChangeFlag.CHILDREN;
 	let definitionCopies = null;
 	var DocumentHosting = class {
 		host;
@@ -30215,8 +31065,8 @@ var paper = (function() {
 				project._activeLayer = project._children[0] ?? null;
 			});
 		}
-		importJSON(json, target) {
-			return importJSONInto(json, target, (key) => this.getDefinition(key));
+		importJson(json, target) {
+			return importJsonInto(json, target, (key) => this.getDefinition(key));
 		}
 		setChildren(owner, columns) {
 			const { project, itemsByKey } = this;
@@ -30232,7 +31082,7 @@ var paper = (function() {
 				let item = itemsByKey[key];
 				if (!item || item.constructor !== getClass(type)) {
 					item = itemsByKey[key] = Object.create(getShell(type));
-					item._id = getUID();
+					item._id = getUid();
 					item._key = key;
 					item._project = project;
 					item._matrix = new Matrix();
@@ -30280,34 +31130,34 @@ var paper = (function() {
 				const items = story._items;
 				items.splice(items.indexOf(item), 1);
 				item._story = story._clone([item]);
-				story._changed(Change.CONTENT);
+				story._changed(ChangeFlag.CONTENT | ChangeFlag.GEOMETRY);
 			}
 			copyDefinitions(project, item);
 		}
 		copied(copy, project) {
 			if (project && isFromOtherHost(copy, this.project, project)) copyDefinitions(project, copy);
 		}
-		changed(item) {
-			if (!isLoading) item._edited = true;
+		changed(item, flags) {
+			if (!isLoading && flags & ~(ChangeFlag.PAINT | ChangeFlag.SELECTION)) item._edited = true;
 		}
 		reordered(item) {
 			setReordered(item);
 		}
 		watchData(item) {
-			if ((item._key != null || !this.hasDocument) && !isLoading && !this.dataItems.has(item)) this.dataItems.set(item, getDataJSON(item));
+			if ((item._key != null || !this.hasDocument) && !isLoading && !this.dataItems.has(item)) this.dataItems.set(item, getDataJson(item));
 		}
 		hasChanges() {
 			const { project } = this;
-			return !!project._changes && [...this.dataItems].some(([item, json]) => item._project === project && getDataJSON(item) !== json);
+			return !!project._changes && [...this.dataItems].some(([item, json]) => item._project === project && getDataJson(item) !== json);
 		}
 		takeChanges(take) {
 			const { project, dataItems } = this;
 			if (project._changes) for (const [item, taken] of dataItems) if (item._project !== project || !this.hasDocument && !item.isInserted()) dataItems.delete(item);
 			else {
-				const json = getDataJSON(item);
+				const json = getDataJson(item);
 				if (json !== taken) {
 					dataItems.set(item, json);
-					project._changed(ChangeFlag.ATTRIBUTE, item);
+					project._changed(ChangeFlag.METADATA, item);
 				}
 			}
 			const definitions = this.getNewDefinitions();
@@ -30315,7 +31165,7 @@ var paper = (function() {
 			for (const { item } of changes ?? []) if (item) item._edited = false;
 			return changes ? definitions.map((definition) => ({
 				definition,
-				flags: Change.INSERTION
+				flags: ChangeFlag.STRUCTURE
 			})).concat(changes.filter((change) => change.item || change.definition._key != null)) : changes;
 		}
 		getDefinition(key) {
@@ -30324,7 +31174,7 @@ var paper = (function() {
 			if (!definition) {
 				whileLoading(this.project, () => {
 					const json = this.host.getDefinition?.(key);
-					const loaded = json && this.importJSON(json);
+					const loaded = json && this.importJson(json);
 					if (!loaded) throw new Error(`Unknown host definition: '${key}'.`);
 					loaded._key = key;
 					definitionsByKey[key] = loaded;
@@ -30362,21 +31212,21 @@ var paper = (function() {
 				}
 			}
 			for (const { item, definition, flags } of changes) if (item) {
-				if (item.isInserted()) addDefinitions(item, isNewItem(item, !!(flags & ChangeFlag.INSERTION)));
+				if (item.isInserted()) addDefinitions(item, isNewItem(item, !!(flags & ChangeFlag.STRUCTURE)));
 			} else if (definition instanceof ItemDefinition && definition._key != null) addDefinitions(definition._item, true);
 			return definitions;
 		}
 		reloadDefinition(definition) {
 			const json = this.host.getDefinition?.(definition._key);
 			if (definition instanceof SwatchDefinition) {
-				const loaded = json ? this.importJSON(json) : new SwatchDefinition();
+				const loaded = json ? this.importJson(json) : new SwatchDefinition();
 				if (loaded.gradient) definition.gradient = loaded.gradient.clone();
 				else definition.color = loaded.color;
 				definition.global = loaded.global;
 				definition.spot = loaded.spot;
 				definition._name = loaded._name;
 			} else {
-				const loaded = json ? this.importJSON(json) : new definition.constructor(new Group({ insert: false }));
+				const loaded = json ? this.importJson(json) : new definition.constructor(new Group({ insert: false }));
 				definition._setItem(loaded._item);
 				definition._name = loaded._name;
 				if (definition instanceof PatternDefinition) definition.set(loaded._getOptions());
@@ -30407,13 +31257,13 @@ var paper = (function() {
 				if (item._hasChildren) {
 					const { root } = splitDictionary(data);
 					item._changeSelection(ItemSelection.ITEM, !!root[1].selected);
-					item._importJSON(data, {
+					item._importJson(data, {
 						children: true,
 						selected: true
 					});
-				} else item._importJSON(data);
+				} else item._importJson(data);
 			});
-			if (this.dataItems.has(item)) this.dataItems.set(item, getDataJSON(item));
+			if (this.dataItems.has(item)) this.dataItems.set(item, getDataJson(item));
 		}
 		load(item) {
 			whileLoading(this.project, () => this.loadContent(item));
@@ -30429,7 +31279,7 @@ var paper = (function() {
 			item._initializeContent(project);
 			const linked = item instanceof TextItem && json[1].linked;
 			if (linked) delete json[1].linked;
-			this.importJSON(json, item);
+			this.importJson(json, item);
 			item._shell = false;
 			if (linked) this.loadLinked(item, linked);
 		}
@@ -30453,7 +31303,7 @@ var paper = (function() {
 			const story = items.find((item) => item !== text && !item._shell && item._story)?._story;
 			if (story) text._story = story;
 			else {
-				text.set(this.importJSON(this.host.getStory(text._key)));
+				text.set(this.importJson(this.host.getStory(text._key)));
 				for (const item of items) if (item !== text) this.loadContent(item);
 				text._story._items = items;
 			}
@@ -30540,7 +31390,7 @@ var paper = (function() {
 			if (!this.host.layOut) return null;
 			const story = item._story;
 			const content = story._content;
-			const json = item._key != null && !item._edited ? null : item.exportJSON();
+			const json = item._key != null && !item._edited ? null : item.exportJson();
 			const layout = this.host.layOut(json, item._getStart(), item._key);
 			item._visibleEnd = layout.end;
 			return layout.lines.map((line) => {
@@ -30558,12 +31408,10 @@ var paper = (function() {
 		}
 		draw(ctx, matrix, pixelRatio, shouldDrawTool) {
 			const { project } = this;
-			const updateVersion = ++project._updateVersion;
 			const view = project._view;
 			const loadAll = Item._drawCount > 0;
 			const drawItems = (items, parentMatrix) => {
 				for (const item of items) if (item._visible) {
-					item._updateVersion = updateVersion;
 					const globalMatrix = parentMatrix.appended(item._matrix);
 					if (!item._clipMask && item.responds("draw")) {
 						const viewMatrix = matrix.appended(globalMatrix);
@@ -30589,7 +31437,7 @@ var paper = (function() {
 				ctx.lineWidth = 1;
 				for (const item of Object.values(items)) if (item.responds("drawselection")) {
 					const itemMatrix = matrix.appended(item._getGlobalMatrix());
-					emitDrawSelection(item, ctx, itemMatrix, size, updateVersion);
+					emitDrawSelection(item, ctx, itemMatrix, size);
 				}
 				ctx.restore();
 			}
@@ -30631,7 +31479,7 @@ var paper = (function() {
 				}
 				for (const reload of reloads) reload();
 			});
-			if (this.shouldDrawItems) project._changed(ChangeFlag.APPEARANCE);
+			if (this.shouldDrawItems) project._view?._invalidate();
 		}
 	};
 	function getHost(project) {
@@ -30731,7 +31579,10 @@ var paper = (function() {
 				},
 				_changed(flags) {
 					if (!isLoading) {
-						if (flags & boundsFlags) for (let item = this; item; item = item._parent) item._hostBounds = false;
+						if (flags & boundsFlags) for (let item = this; item; item = item._parent) {
+							item._hostBounds = false;
+							item._bounds = item._position = void 0;
+						}
 						proto._changed.call(this, flags);
 					}
 				},
@@ -30771,7 +31622,7 @@ var paper = (function() {
 		item._bounds = void 0;
 		item._hostBounds = true;
 	}
-	function getDataJSON(item) {
+	function getDataJson(item) {
 		return JSON.stringify(serialize(item._data ?? {}, null, false));
 	}
 	function setReordered(item) {
@@ -30918,14 +31769,14 @@ var paper = (function() {
 		set global(global) {
 			this._global = global;
 			if (!global) this._unlink();
-			this._changed(Change.ATTRIBUTE);
+			this._changed(ChangeFlag.METADATA);
 		},
 		get spot() {
 			return this._spot;
 		},
 		set spot(spot) {
 			this._spot = spot;
-			this._changed(Change.ATTRIBUTE);
+			this._changed(ChangeFlag.METADATA);
 		},
 		clone() {
 			const copy = cloneSwatch.call(this);
@@ -30949,7 +31800,6 @@ var paper = (function() {
 	var core_exports = /* @__PURE__ */ __exportAll({
 		AreaText: () => AreaText,
 		Base: () => Base$1,
-		CanvasView: () => CanvasView,
 		ChangeFlag: () => ChangeFlag,
 		Color: () => Color,
 		CompoundPath: () => CompoundPath,
@@ -30998,8 +31848,8 @@ var paper = (function() {
 		Tween: () => Tween,
 		View: () => View,
 		effects: () => effects$1,
-		exportJSON: () => exportJSON,
-		importJSON: () => importJSON,
+		exportJson: () => exportJson,
+		importJson: () => importJson,
 		raster: () => raster$1,
 		registerClasses: () => registerClasses$1,
 		tween: () => tween$1,
@@ -31019,7 +31869,19 @@ var paper = (function() {
 		createGraph,
 		splitGraph,
 		traceGraph,
-		traceRegions
+		traceRegions,
+		uniteRegions
+	} };
+
+//#endregion
+//#region src/renderers/canvas.ts
+/**
+	* The Canvas 2D renderer, for `use(canvasRenderer)` with `paper/core`.
+	*/
+	const canvasRenderer = { feature: {
+		name: "canvasRenderer",
+		renderer: canvasRendererFactory,
+		CanvasView
 	} };
 
 //#endregion
@@ -31037,7 +31899,7 @@ var paper = (function() {
 	function offset(region, distance, { join = "miter", miterLimit = 10 } = {}) {
 		if (distance) {
 			const stroke = outlineStroke(region.paths, abs$1(distance), join, "butt", miterLimit);
-			return distance > 0 ? uniteRegions([region, stroke]) : subtractRegions(region, stroke);
+			return distance > 0 ? uniteRegions([region, stroke]) : traceRegions(region, stroke, booleanOperators.subtract);
 		} else return region;
 	}
 	offset.feature = {
@@ -31090,10 +31952,10 @@ var paper = (function() {
 	*/
 	const svg = { feature: {
 		name: "svg",
-		exportItemSVG,
-		exportProjectSVG,
-		importSVG,
-		loadSVG
+		exportItemSvg,
+		exportProjectSvg,
+		importSvg,
+		loadSvg
 	} };
 
 //#endregion
@@ -31104,10 +31966,11 @@ var paper = (function() {
 	*
 	* @module paper
 	*/
-	use$1(boolean, offset, svg, effects$1, raster$1, tween$1);
+	use$1(canvasRenderer, boolean, offset, svg, effects$1, raster$1, tween$1);
 	const { Base, registerClasses, use, effects, raster, tween, ...classes } = core_exports;
 	const members = {
 		...classes,
+		CanvasView,
 		get document() {
 			return getDocument();
 		},
@@ -36530,7 +37393,7 @@ var paper = (function() {
 			map,
 			async: isAsync,
 			identifiers: [...identifiers],
-			declared: declaredSet.size ? [...declaredSet] : void 0,
+			declared: [...declaredSet],
 			createsTool,
 			imports
 		};

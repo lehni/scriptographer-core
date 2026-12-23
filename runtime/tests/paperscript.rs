@@ -64,7 +64,7 @@ fn paths_are_those_of_the_items<E: Engine>() {
     assert_eq!(curved.elements()[1], PathEl::CurveTo(Point::new(0.0, 0.0), Point::new(20.0, 10.0), Point::new(20.0, 0.0)));
     assert_eq!(line.elements(), [PathEl::MoveTo(Point::new(50.0, 50.0)), PathEl::LineTo(Point::new(60.0, 50.0))]);
     // The items went into no project:
-    runtime.execute(&scope, "if (!project.isEmpty()) throw new Error(project.exportJSON())").unwrap();
+    runtime.execute(&scope, "if (!project.isEmpty()) throw new Error(project.exportJson())").unwrap();
 }
 
 fn paperscript_operators_work_on_points<E: Engine>() {
@@ -1767,7 +1767,7 @@ fn canvases_have_pixels<E: Engine>() {
              console.log(canvas.width, canvas.height, [...ctx.getImageData(1, 1, 1, 1).data])\n\
              const raster = new Raster(new Size(3, 2))\n\
              raster.setPixel(1, 1, new Color(0, 0, 1))\n\
-             console.log(raster.getPixel(1, 1).toCSS(true), raster.getPixel(0, 0).alpha)\n\
+             console.log(raster.getPixel(1, 1).toCss(true), raster.getPixel(0, 0).alpha)\n\
              console.log(Object.keys(canvas).length, Object.keys(new Path2D()).length, ctx.fillStyle)\n\
              canvas.convertToBlob().then(blob => blob.bytes()).then(png => console.log(png[1], png[2], png[3]))",
         )
@@ -1852,7 +1852,7 @@ fn canvases_draw<E: Engine>() {
              const ink = ctx.getImageData(0, 0, 40, 40).data.filter((v, i) => i % 4 === 3 && v > 128).length\n\
              console.log(ink > 50)\n\
              const raster = Path.circle({ center: [10, 10], radius: 10, fillColor: 'red', insert: false }).rasterize({ resolution: 72, insert: false })\n\
-             console.log(raster.width, raster.getPixel(10, 10).toCSS(true), raster.getPixel(0, 0).alpha)",
+             console.log(raster.width, raster.getPixel(10, 10).toCss(true), raster.getPixel(0, 0).alpha)",
         )
         .unwrap();
     assert_eq!(
@@ -1906,7 +1906,7 @@ fn css_colors_resolve_without_a_canvas<E: Engine>() {
         .execute(
             &scope,
             "['cornflowerblue', '#f80', 'rgb(0, 128, 255)', 'hsl(120, 100%, 50%)', 'nocolor'].forEach(function(css) {\n\
-                 console.log(new Color(css).toCSS(true))\n\
+                 console.log(new Color(css).toCss(true))\n\
              })",
         )
         .unwrap();
@@ -2024,7 +2024,7 @@ fn canvas_colors_are_css_colors<E: Engine>() {
              const read = css => { ctx.fillStyle = '#123456'; ctx.fillStyle = css; return ctx.fillStyle }\n\
              console.log(read('rgb(255 0 0 / 50%)'), read('hsl( 120 , 100% , 50% )'), read('grey'), read('oklch(0.628 0.258 29.2)'))\n\
              console.log(read('rgba(255,255,255,0.5)'), read('rgb(255, 0 0)'), read('nope'))\n\
-             console.log(new Color('grey').toCSS(true))",
+             console.log(new Color('grey').toCss(true))",
         )
         .unwrap();
     assert_eq!(

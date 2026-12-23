@@ -556,22 +556,22 @@ impl<E: Engine> Runtime<E> {
         self.engine.with_call(|call| call_bundle(call, "stopScript", &[Value::Js(scope.0.clone())]).map(|_| ()))
     }
 
-    /// Adds the items in `json`, Paper.js JSON, to the scope's project (`project.importJSON()`).
+    /// Adds the items in `json`, Paper.js JSON, to the scope's project (`project.importJson()`).
     pub fn import_json(&mut self, scope: &Scope<E::Handle>, json: &str) -> Result<(), Error> {
         self.engine.with_call(|call| {
             let project = object(call, &scope.0, "project")?;
-            method(call, &project, "importJSON", &[Value::String(json.to_owned())])?;
+            method(call, &project, "importJson", &[Value::String(json.to_owned())])?;
             Ok(())
         })
     }
 
-    /// The scope's project as Paper.js JSON (`project.exportJSON()`).
+    /// The scope's project as Paper.js JSON (`project.exportJson()`).
     pub fn export_json(&mut self, scope: &Scope<E::Handle>) -> Result<String, Error> {
         self.engine.with_call(|call| {
             let project = object(call, &scope.0, "project")?;
-            match method(call, &project, "exportJSON", &[])? {
+            match method(call, &project, "exportJson", &[])? {
                 Value::String(json) => Ok(json),
-                _ => Err(Error::Script("`exportJSON()` didn't return a string".into())),
+                _ => Err(Error::Script("`exportJson()` didn't return a string".into())),
             }
         })
     }
@@ -696,7 +696,7 @@ impl<E: Engine> Runtime<E> {
         self.engine.with_call(|call| {
             let project = object(call, &scope.0, "project")?;
             for (name, style) in styles.as_object().into_iter().flatten() {
-                let style = method(call, &project, "importJSON", &[Value::String(style.to_string())])?;
+                let style = method(call, &project, "importJson", &[Value::String(style.to_string())])?;
                 call.set(&project, name, &style)?;
             }
             Ok(())
