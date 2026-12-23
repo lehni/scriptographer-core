@@ -1276,6 +1276,40 @@ fn fetched_bodies_stream_as_they_arrive<E: Engine>() {
     assert!(!runtime.is_running(), "an aborted body keeps the script running no more");
 }
 
+/// A body arrives whole, also the parts that come in while the runtime takes the earlier ones: many
+/// small ones, with a turn running all the time.
+#[cfg(all(feature = "v8", not(target_arch = "wasm32")))]
+#[test]
+fn fetched_bodies_arrive_whole() {
+    use std::io::{BufRead, BufReader, Write};
+    const PART: [u8; 100] = [b'a'; 100];
+    const COUNT: usize = 50_000;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream.set_nodelay(true).unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut line = String::new();
+        while reader.read_line(&mut line).unwrap() > 2 {
+            line.clear();
+        }
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", PART.len() * COUNT).unwrap();
+        for _ in 0..COUNT {
+            stream.write_all(&PART).unwrap();
+        }
+    });
+    let mut runtime = Runtime::<scriptographer_runtime::V8>::new().unwrap();
+    runtime.eval(&format!("fetch('{address}/').then(response => response.bytes()).then(bytes => console.log(bytes.length))")).unwrap();
+    let started = std::time::Instant::now();
+    let mut output = Vec::new();
+    while output.is_empty() && started.elapsed() < std::time::Duration::from_secs(10) {
+        runtime.run_timers().unwrap();
+        output = runtime.take_output();
+    }
+    assert_eq!(output, [(PART.len() * COUNT).to_string()]);
+}
+
 /// An `XMLHttpRequest`'s response reports its progress as its body arrives, and `responseText` is
 /// what arrived so far.
 fn xml_http_requests_report_progress_as_bodies_arrive<E: Engine>() {

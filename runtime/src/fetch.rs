@@ -200,11 +200,15 @@ pub(crate) fn poll<H: Clone>(call: &mut dyn Call<H>) -> Result<(), Error> {
         .fetches
         .iter()
         .map(|fetch| {
-            let mut events: Vec<Event> = std::iter::from_fn(|| fetch.events.try_recv().ok()).collect();
+            let mut events = Vec::new();
+            let has_ended = loop {
+                match fetch.events.try_recv() {
+                    Ok(event) => events.push(event),
+                    Err(e) => break e == TryRecvError::Disconnected,
+                }
+            };
             // A thread that ended without a word failed:
-            if !events.iter().any(|e| matches!(e, Event::End | Event::Failed(_)))
-                && matches!(fetch.events.try_recv(), Err(TryRecvError::Disconnected))
-            {
+            if has_ended && !events.iter().any(|e| matches!(e, Event::End | Event::Failed(_))) {
                 events.push(Event::Failed("the request's thread ended".into()));
             }
             (fetch.number, fetch.receive.clone(), events)
